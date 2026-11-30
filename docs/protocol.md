@@ -2,7 +2,8 @@
 
 One WebSocket per live session, at `ws://HOST:3300/live`; final passes
 also over HTTP, at `http://HOST:3300/finals`, and reports at
-`http://HOST:3300/reports`. Types in
+`http://HOST:3300/reports` (with the fields of the meeting's row at
+`/fields`). Types in
 `crates/engine/src/protocol.rs`. Every one of them needs a person's
 token ("Tokens", below).
 
@@ -185,6 +186,16 @@ the client moves its times by where it started
   64 MB (a long meeting is reported in steps, one request to the model
   each, and holds its place for all of them); as many at once as
   `--report-parallel`, the others wait.
+- `POST /fields`, JSON `{"title":"…","started":"2026-11-25 10:00",
+  "duration_min":175,"speakers":["…"],"report":"…","fields":[{"name":
+  "Progetto","type":"select","options":["BCservice"]}]}`: the fields of
+  the meeting's row in a brainy collection, filled by the server's model
+  from the report (engine fields.rs; docs/pipeline.md, "Fields"). The
+  client sends the collection's own fields (`text`, `number`, `select`,
+  `multi_select`, `checkbox`): the server never talks to brainy. Answers
+  `200 {"values":{"Progetto":"BCservice",…}}`, a field the meeting says
+  nothing about left out; `501` and `502` as `/reports`, with its limits
+  and its slots.
 
 An `audio` part is the channel in Opus (`crates/engine/src/codec.rs`):
 `LBO1`, the number of samples (u64 LE), the encoder's lookahead in
@@ -194,7 +205,7 @@ samples, so that sample i is the meeting's sample i.
 
 ## Tokens
 
-`/live`, `/finals`, `/finals/{id}` and `/reports` need
+`/live`, `/finals`, `/finals/{id}`, `/reports` and `/fields` need
 `Authorization: Bearer <token>`, the token of a person (`lbk_` and 64
 hex digits), on the WebSocket's upgrade request as on every other; `401`
 without one the server knows, `503` if it cannot read its tokens. The client sends it from `--server-token`

@@ -36,7 +36,79 @@ struct Created {
 pub struct Page {
     pub id: String,
     pub url: String,
+    /// The collection it is a row of, whose fields the meeting fills
+    /// (meeting.rs, `fill_fields`); none for a page of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
 }
+
+/// A collection as `query_collection` describes it: its id and its
+/// properties, the fields of its rows.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Collection {
+    #[serde(rename = "collection_id")]
+    pub id: String,
+    pub properties: Vec<Property>,
+}
+
+/// A property of a collection: its name, its type (`text`, `date`,
+/// `select`…) and, for a select, its options.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Property {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+impl Collection {
+    /// Its first date property: the meeting's date goes there.
+    pub fn date(&self) -> Option<&Property> {
+        self.properties.iter().find(|p| p.kind == "date")
+    }
+}
+
+/// The rows a query found: the first ones, and how many match in all.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Rows {
+    pub total_rows: usize,
+    pub rows: Vec<Row>,
+}
+
+/// A row, its properties as text by name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Row {
+    pub page_id: String,
+    pub url: String,
+    pub properties: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Row {
+    /// Its title (the `title` property, "Name" unless renamed).
+    pub fn title(&self, collection: &Collection) -> String {
+        collection
+            .properties
+            .iter()
+            .find(|p| p.kind == "title")
+            .and_then(|p| self.properties.get(&p.name))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+/// The collection logbook makes for the meetings when the parent page
+/// shows none: what Ask filters and sorts by (client ask.rs).
+pub const MEETINGS: &[(&str, &str)] = &[
+    ("Date", "date"),
+    ("Time", "text"),
+    ("Duration (min)", "number"),
+    ("Project", "select"),
+    ("Topics", "multi_select"),
+    ("People", "text"),
+    ("Summary", "text"),
+];
 
 /// A page as `list_pages` lists it.
 #[derive(Debug, Deserialize)]
@@ -44,6 +116,34 @@ struct Listed {
     page_id: String,
     title: String,
     url: String,
+}
+
+/// What `search` found: the pages, best first, and why it searched by
+/// words only, if it did.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Found {
+    pub results: Vec<Hit>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A page `search` found, with the words around its best match.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Hit {
+    pub page_id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub snippet: String,
+    /// The collection it is a row of, if any.
+    #[serde(default)]
+    pub row_of: Option<RowOf>,
+}
+
+/// The collection a page found is a row of.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RowOf {
+    pub collection_id: String,
 }
 
 #[derive(Deserialize)]
@@ -89,13 +189,62 @@ impl Brainy {
         Ok(())
     }
 
+    /// Pages the token's owner can read that match `query`, best first:
+    /// by words, and by meaning when brainy has an embedding model
+    /// (its `search`). `space`: only the pages under that top-level page;
+    /// brainy refuses (400) a page that is not top-level.
+    pub async fn search(&self, query: &str, space: Option<&str>, limit: u32) -> Result<Found> {
+        let mut params = vec![("query", query.to_string()), ("limit", limit.to_string())];
+        if let Some(space) = space {
+            params.push(("space_id", space.to_string()));
+        }
+        let path = "/api/v1/search";
+        let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.base), &params)
+            .with_context(|| format!("{} is not an address", self.base))?;
+        let response = self
+            .http
+            .get(url.clone())
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .with_context(|| format!("could not reach {url}"))?;
+        answer(response, &Method::GET, path).await
+    }
+
+    /// The page as Markdown (`fetch_page`): a header with its id, address
+    /// and workspace, then its blocks.
+    pub async fn fetch_page(&self, page: &str) -> Result<String> {
+        let path = format!("/api/v1/pages/{page}");
+        let url = format!("{}{path}", self.base);
+        let response = self
+            .http
+            .get(&url)
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .with_context(|| format!("could not reach {url}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(HttpStatus {
+                status: status.as_u16(),
+                message: format!("brainy answered {status} to GET {path}: {}", text.trim()),
+            }
+            .into());
+        }
+        Ok(response.text().await?)
+    }
+
     /// Creates the page under `parent` (a page id), or at the top of the
     /// token owner's default workspace.
+    /// Under a page, or as a row of a collection with `properties` (by
+    /// name, as `query_collection` names them).
     pub async fn create_page(
         &self,
         title: &str,
         parent: Option<&str>,
         markdown: &str,
+        properties: Option<&serde_json::Value>,
     ) -> Result<Page> {
         let mut parts = split(markdown, PART).into_iter();
         let mut body =
@@ -103,15 +252,105 @@ impl Brainy {
         if let Some(parent) = parent {
             body["parent_id"] = json!(parent);
         }
+        if let Some(properties) = properties {
+            body["properties"] = properties.clone();
+        }
         let created: Created = self.send(Method::POST, "/api/v1/pages", &body).await?;
         let page = Page {
             id: created.page_id,
             url: created.url,
+            collection: None,
         };
         for part in parts {
             self.append(&page.id, part).await?;
         }
         Ok(page)
+    }
+
+    /// The collection `page` is, or the one it shows; none when it shows
+    /// none. A page showing several is an error that lists them: the
+    /// settings must name one.
+    pub async fn collection_of(&self, page: &str) -> Result<Option<Collection>> {
+        let path = format!("/api/v1/collections/{page}/query");
+        match self.send(Method::POST, &path, &json!({ "limit": 1 })).await {
+            Ok(collection) => Ok(Some(collection)),
+            Err(e)
+                if e.downcast_ref::<HttpStatus>().is_some_and(|h| {
+                    h.status == 400 && h.message.contains("shows no collection")
+                }) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A collection of `properties` (name, type) shown in `parent`'s text;
+    /// its id.
+    pub async fn create_collection(
+        &self,
+        parent: &str,
+        title: &str,
+        properties: &[(&str, &str)],
+    ) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Made {
+            collection_id: String,
+        }
+        let properties: Vec<_> = properties
+            .iter()
+            .map(|(name, kind)| json!({ "name": name, "type": kind }))
+            .collect();
+        let body = json!({
+            "title": title,
+            "icon": "🎙️",
+            "inline": true,
+            "parent_id": parent,
+            "properties": properties,
+        });
+        let made: Made = self
+            .send(Method::POST, "/api/v1/collections", &body)
+            .await?;
+        Ok(made.collection_id)
+    }
+
+    /// The rows of `collection` that `query` finds (`filters`, `match`,
+    /// `sort`, `limit` as `query_collection` takes them).
+    pub async fn query(&self, collection: &str, query: &serde_json::Value) -> Result<Rows> {
+        self.send(
+            Method::POST,
+            &format!("/api/v1/collections/{collection}/query"),
+            query,
+        )
+        .await
+    }
+
+    /// New options of select and multi-select properties, by name.
+    pub async fn add_options(
+        &self,
+        collection: &str,
+        options: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/api/v1/collections/{collection}/extend"),
+                &json!({ "options": options }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Sets properties of a row, by name; the others stay.
+    pub async fn set_properties(&self, page: &str, properties: &serde_json::Value) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::PATCH,
+                "/api/v1/rows",
+                &json!({ "rows": [{ "page_id": page, "properties": properties }] }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// The id of the page `reference` names: its id, its address (as the
@@ -346,20 +585,29 @@ impl Brainy {
             .send()
             .await
             .with_context(|| format!("could not reach {url}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            return Err(HttpStatus {
-                status: status.as_u16(),
-                message: format!(
-                    "brainy answered {status} to {method} {path}: {}",
-                    text.trim()
-                ),
-            }
-            .into());
-        }
-        Ok(response.json().await?)
+        answer(response, &method, path).await
     }
+}
+
+/// brainy's answer read as JSON, or its status as an `HttpStatus`.
+async fn answer<T: for<'de> Deserialize<'de>>(
+    response: reqwest::Response,
+    method: &Method,
+    path: &str,
+) -> Result<T> {
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(HttpStatus {
+            status: status.as_u16(),
+            message: format!(
+                "brainy answered {status} to {method} {path}: {}",
+                text.trim()
+            ),
+        }
+        .into());
+    }
+    Ok(response.json().await?)
 }
 
 /// A turn's heading line with the speaker's new label, if it is `from`'s.
@@ -409,7 +657,7 @@ fn is_id(text: &str) -> bool {
 }
 
 /// The page id at the end of a page's address, `…/w/<workspace>/<page>`.
-fn id_in_url(url: &str) -> Option<String> {
+pub fn id_in_url(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next()?;
     let last = path.trim_end_matches('/').rsplit('/').next()?;
     is_id(last).then(|| last.to_string())

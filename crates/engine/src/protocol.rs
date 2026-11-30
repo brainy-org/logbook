@@ -219,6 +219,43 @@ pub struct Report {
     pub markdown: String,
 }
 
+/// `POST /fields`: the fields of the meeting's row in a brainy collection,
+/// filled by the server's model from its report (engine fields.rs). The
+/// client sends the fields to fill: the collection is the person's, with
+/// its own names and options.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FieldsRequest {
+    #[serde(default)]
+    pub title: String,
+    /// The displayed start, `2026-11-25 10:00`.
+    pub started: String,
+    pub duration_min: u32,
+    /// The speakers as the transcript names them.
+    #[serde(default)]
+    pub speakers: Vec<String>,
+    /// The report, or the notes without one.
+    pub report: String,
+    pub fields: Vec<Field>,
+}
+
+/// A field to fill: its name, its type (`text`, `number`, `select`,
+/// `multi_select`, `checkbox`) and a select's options.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Field {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+/// `POST /fields` answers with the values by name; a field the meeting
+/// says nothing about is left out.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Fields {
+    pub values: serde_json::Map<String, serde_json::Value>,
+}
+
 /// A run of words from one speaker of one channel. Times are seconds from the
 /// first sample of that channel.
 #[derive(Clone, Debug, Deserialize, Serialize)]

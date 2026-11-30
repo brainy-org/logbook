@@ -13,13 +13,16 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset, Local};
+use logbook_engine::fields;
 use logbook_engine::protocol::{
-    ChannelConfig, PassPhase, PassProgress, ReportRequest, SpeakerVoice, Utterance,
+    ChannelConfig, Field, FieldsRequest, PassPhase, PassProgress, ReportRequest, SpeakerVoice,
+    Utterance,
 };
 use serde::Serialize;
+use serde_json::json;
 use tracing::{info, warn};
 
-use crate::brainy::{Brainy, Page};
+use crate::brainy::{self, Brainy, Collection, Page, Property};
 use crate::finishing::{self, Transient};
 #[cfg(feature = "local")]
 use crate::local;
@@ -117,6 +120,19 @@ impl Backend {
             Backend::Server(server) => remote::report(server, &request).await,
             #[cfg(feature = "local")]
             Backend::Local(local) => local.report(request).await,
+        }
+    }
+
+    /// The fields of the meeting's row in brainy, as the report's model
+    /// fills them.
+    pub async fn fields(
+        &self,
+        request: FieldsRequest,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        match self {
+            Backend::Server(server) => remote::fields(server, &request).await,
+            #[cfg(feature = "local")]
+            Backend::Local(local) => local.fields(request).await,
         }
     }
 }
@@ -379,20 +395,59 @@ fn title(pending: &Pending, shown: &DateTime<FixedOffset>) -> String {
 
 /// Where `new_page` creates the page: brainy, or a test's.
 pub(crate) trait Pages {
-    async fn create_page(&self, title: &str, parent: Option<&str>, markdown: &str) -> Result<Page>;
+    async fn create_page(
+        &self,
+        title: &str,
+        parent: Option<&str>,
+        markdown: &str,
+        properties: Option<&serde_json::Value>,
+    ) -> Result<Page>;
+    /// The collection of the meetings `parent` is or shows, made in it
+    /// when it shows none.
+    async fn meetings(&self, parent: &str) -> Result<Collection>;
 }
 
 impl Pages for Brainy {
-    async fn create_page(&self, title: &str, parent: Option<&str>, markdown: &str) -> Result<Page> {
-        Brainy::create_page(self, title, parent, markdown).await
+    async fn create_page(
+        &self,
+        title: &str,
+        parent: Option<&str>,
+        markdown: &str,
+        properties: Option<&serde_json::Value>,
+    ) -> Result<Page> {
+        Brainy::create_page(self, title, parent, markdown, properties).await
+    }
+
+    async fn meetings(&self, parent: &str) -> Result<Collection> {
+        if let Some(collection) = self.collection_of(parent).await? {
+            return Ok(collection);
+        }
+        let id = self
+            .create_collection(parent, "Meetings", brainy::MEETINGS)
+            .await?;
+        info!("a collection of the meetings made in the parent page");
+        let mut properties = vec![Property {
+            name: "Name".into(),
+            kind: "title".into(),
+            options: Vec::new(),
+        }];
+        properties.extend(brainy::MEETINGS.iter().map(|(name, kind)| Property {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            options: Vec::new(),
+        }));
+        Ok(Collection { id, properties })
     }
 }
 
-/// The page of `kept` under `parent` (an id; the top without one), with
-/// its header only: the report, or the notes without one, go under it
-/// (`put_report`). The transcript never goes to brainy: it stays in the
-/// history. A parent brainy no longer has does not hold the meeting: the
-/// page goes among the person's own pages.
+/// The page of `kept`, with its header only: the report, or the notes
+/// without one, go under it (`put_report`). Under `parent` (an id) it is
+/// a row of the meetings' collection there (`Pages::meetings`), its date
+/// set at once and its other fields once the report is written
+/// (`fill_fields`): what Ask queries. Without a parent, at the top. The
+/// transcript never goes to brainy: it stays in the history. A parent
+/// brainy no longer has does not hold the meeting: the page goes among
+/// the person's own pages.
 async fn new_page(b: &impl Pages, kept: &history::Kept, parent: Option<&str>) -> Result<Page> {
     let started = DateTime::parse_from_rfc3339(&kept.started)
         .with_context(|| format!("the meeting's start {} is not a time", kept.started))?;
@@ -404,15 +459,105 @@ async fn new_page(b: &impl Pages, kept: &history::Kept, parent: Option<&str>) ->
     if !kept.warnings.is_empty() {
         header.push_str(&format!(" · Note: {}", kept.warnings.join("; ")));
     }
-    let page = match b.create_page(&kept.title, parent, &header).await {
-        Err(error) if parent.is_some() && page_gone(&error) => {
+    let collection = match parent {
+        Some(parent) => match b.meetings(parent).await {
+            Ok(collection) => Some(collection),
+            Err(error) if page_gone(&error) => {
+                warn!("{error:#}: the meeting's page is made at the top instead");
+                None
+            }
+            Err(error) => return Err(error.context("the collection of the meetings")),
+        },
+        None => None,
+    };
+    let date = collection.as_ref().and_then(|c| c.date()).map(|d| {
+        let mut properties = serde_json::Map::new();
+        properties.insert(
+            d.name.clone(),
+            json!(started.format("%Y-%m-%d").to_string()),
+        );
+        serde_json::Value::Object(properties)
+    });
+    let into = collection.as_ref().map(|c| c.id.as_str());
+    let page = match b
+        .create_page(&kept.title, into, &header, date.as_ref())
+        .await
+    {
+        Err(error) if into.is_some() && page_gone(&error) => {
             warn!("{error:#}: the meeting's page is made at the top instead");
-            b.create_page(&kept.title, None, &header).await?
+            b.create_page(&kept.title, None, &header, None).await?
         }
-        created => created?,
+        created => {
+            let mut page = created?;
+            page.collection = into.map(String::from);
+            page
+        }
     };
     info!("written to brainy: {}", page.url);
     Ok(page)
+}
+
+/// The fields of the meeting's row (its project, topics, people, a
+/// summary… whatever the collection has), filled by the report's model
+/// from `report` (engine fields.rs); options the collection lacks are
+/// added first. Nothing for a page that is not a row.
+pub async fn fill_fields(
+    backend: &Backend,
+    b: &Brainy,
+    kept: &history::Kept,
+    report: &str,
+) -> Result<()> {
+    let Some(page) = &kept.page else {
+        return Ok(());
+    };
+    let Some(collection) = &page.collection else {
+        return Ok(());
+    };
+    let Some(collection) = b.collection_of(collection).await? else {
+        return Ok(());
+    };
+    let asked: Vec<Field> = collection
+        .properties
+        .iter()
+        .filter(|p| fields::FILLED.contains(&p.kind.as_str()))
+        .map(|p| Field {
+            name: p.name.clone(),
+            kind: p.kind.clone(),
+            options: p.options.clone(),
+        })
+        .collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let started = DateTime::parse_from_rfc3339(&kept.started)
+        .with_context(|| format!("the meeting's start {} is not a time", kept.started))?;
+    let request = FieldsRequest {
+        title: kept.title.clone(),
+        started: minute(&started),
+        duration_min: (kept.duration_s / 60.0).round() as u32,
+        speakers: kept.writer.speakers().into_iter().map(|s| s.2).collect(),
+        report: report.to_string(),
+        fields: asked.clone(),
+    };
+    let values = backend.fields(request).await?;
+    if values.is_empty() {
+        return Ok(());
+    }
+    let new: std::collections::BTreeMap<String, Vec<String>> =
+        fields::new_options(&asked, &values).into_iter().collect();
+    if !new.is_empty() {
+        b.add_options(&collection.id, &new).await?;
+    }
+    b.set_properties(&page.id, &serde_json::Value::Object(values))
+        .await
+}
+
+/// `fill_fields`, a failure only warned of: the meeting is published
+/// without them.
+async fn try_fill_fields(backend: &Backend, b: &Brainy, kept: &history::Kept, report: &str) {
+    if let Err(error) = fill_fields(backend, b, kept, report).await {
+        warn!("the meeting's fields were not filled: {error:#}");
+    }
 }
 
 /// The voices a pending meeting's speakers are named from: its expected
@@ -622,6 +767,9 @@ pub async fn finish(
         }
         None => {}
     }
+    if let (Some(b), Some(markdown)) = (&page_brainy, &kept_meeting.report) {
+        try_fill_fields(backend, b, &kept_meeting, markdown).await;
+    }
     if kept_meeting.report.is_none()
         && !kept_meeting.notes.trim().is_empty()
         && let Some(b) = &page_brainy
@@ -676,7 +824,14 @@ pub async fn write_report(
     images: &Path,
 ) {
     match report_markdown(backend, kept).await {
-        Ok(markdown) => put_report(brainy, kept, markdown, images).await,
+        Ok(markdown) => {
+            put_report(brainy, kept, markdown.clone(), images).await;
+            if let Some(b) = brainy
+                && kept.report_error.is_none()
+            {
+                try_fill_fields(backend, b, kept, &markdown).await;
+            }
+        }
         Err(error) => {
             warn!("the report was not written: {error:#}");
             kept.report_error = Some(format!("{error:#}"));
@@ -735,6 +890,7 @@ async fn put_report(
 /// to go on it leaves `report_error`, and "write the report" puts it
 /// there.
 pub async fn send_to_brainy(
+    backend: &Backend,
     data: &Path,
     id: &str,
     b: &Brainy,
@@ -753,7 +909,10 @@ pub async fn send_to_brainy(
     history::save(data, &kept)?;
     let images = history::images(data, id)?;
     match kept.report.clone() {
-        Some(report) => put_report(Some(b), &mut kept, report, &images).await,
+        Some(report) => {
+            put_report(Some(b), &mut kept, report.clone(), &images).await;
+            try_fill_fields(backend, b, &kept, &report).await;
+        }
         None if !kept.notes.trim().is_empty() => {
             let notes = format!("## Notes\n\n{}", kept.notes.trim());
             match insert_under_header(b, &page, &notes, &images).await {
@@ -1246,11 +1405,23 @@ mod tests {
         }
     }
 
-    /// brainy in memory: the pages created, under which parent and with
-    /// what; a parent "gone" was deleted.
+    /// brainy in memory: the pages created, under which parent, with
+    /// what and which properties; a parent "gone" was deleted. Every
+    /// other parent shows the collection `rows-<parent>`, with a date.
+    /// A page created: its title, parent, Markdown and properties.
+    type Created = (String, Option<String>, String, Option<serde_json::Value>);
+
     #[derive(Default)]
     struct Fake {
-        created: Mutex<Vec<(String, Option<String>, String)>>,
+        created: Mutex<Vec<Created>>,
+    }
+
+    fn gone() -> anyhow::Error {
+        finishing::HttpStatus {
+            status: 404,
+            message: "brainy answered 404: no page gone".into(),
+        }
+        .into()
     }
 
     impl Pages for Fake {
@@ -1259,22 +1430,32 @@ mod tests {
             title: &str,
             parent: Option<&str>,
             markdown: &str,
+            properties: Option<&serde_json::Value>,
         ) -> Result<Page> {
-            if parent == Some("gone") {
-                return Err(finishing::HttpStatus {
-                    status: 404,
-                    message: "brainy answered 404: no page gone".into(),
-                }
-                .into());
-            }
             self.created.lock().unwrap().push((
                 title.into(),
                 parent.map(Into::into),
                 markdown.into(),
+                properties.cloned(),
             ));
             Ok(Page {
                 id: "p".into(),
                 url: "https://b/p".into(),
+                collection: None,
+            })
+        }
+
+        async fn meetings(&self, parent: &str) -> Result<Collection> {
+            if parent == "gone" {
+                return Err(gone());
+            }
+            Ok(Collection {
+                id: format!("rows-{parent}"),
+                properties: vec![Property {
+                    name: "Data".into(),
+                    kind: "date".into(),
+                    options: Vec::new(),
+                }],
             })
         }
     }
@@ -1326,10 +1507,13 @@ mod tests {
         // From the first word (432 s) to the last's end (4102 s).
         assert_eq!(kept.duration_s, 3670.0);
         let fake = Fake::default();
-        new_page(&fake, &kept, Some("parent")).await.unwrap();
-        let (title, parent, markdown) = fake.created.lock().unwrap()[0].clone();
+        let page = new_page(&fake, &kept, Some("parent")).await.unwrap();
+        let (title, parent, markdown, properties) = fake.created.lock().unwrap()[0].clone();
         assert_eq!(title, "Meeting 2026-10-29 09:07");
-        assert_eq!(parent.as_deref(), Some("parent"));
+        // A row of the parent's collection, dated at once.
+        assert_eq!(parent.as_deref(), Some("rows-parent"));
+        assert_eq!(page.collection.as_deref(), Some("rows-parent"));
+        assert_eq!(properties, Some(json!({ "Data": "2026-10-29" })));
         assert_eq!(
             markdown,
             "Recorded 2026-10-29 09:07 · 1 h 1 min · Speaker 1, Me, Speaker 2 · \

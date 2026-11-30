@@ -75,6 +75,12 @@ taken up again after the restart.
    choose who is expected before you start. Voices, in the sidebar, lists
    the people known by voice: rename or forget them, see who needs more
    voice.
+5. **Ask your meetings**, with brainy on: Ask, in the sidebar, answers a
+   question such as "what do we have to do on the release next time?"
+   from the meetings under the meetings' page in brainy, citing the
+   meetings it comes from, and takes follow-up questions. brainy finds
+   them; the answer is written by the language model of the settings,
+   never brainy's.
 
 In the settings:
 
@@ -84,7 +90,10 @@ In the settings:
   or not (without them the call is cancelled from the microphone), a quiet
   microphone raised.
 - **brainy**: on or off, its address, your token and the page meetings go
-  under.
+  under. There each meeting is a row of a table of meetings (the one the
+  page shows, or one logbook makes): its date, and the fields the report's
+  model fills (project, topics, people, a summary, or the table's own),
+  which Ask filters and sorts by.
 - **The report's language model**, used without a server (with one, the
   server's): a hosted provider with an OpenAI-compatible API (Groq,
   OpenAI, Mistral, or any other at an address you give, such as Ollama),
@@ -111,7 +120,9 @@ shown again.
   Anthropic and OpenAI behind Claude Code and Codex, receives every meeting
   it reports on, under the terms of your account with them (on a business
   plan, your company's agreement). A model you host keeps it in the
-  company; no report sends it nowhere.
+  company; no report sends it nowhere. Ask sends that model the
+  question, the table's fields, and the meetings it picks (up to some
+  thirty, their reports).
 
 ## The CLI
 
@@ -179,6 +190,9 @@ shows it, its id, or its path of titles from the top of your default
 workspace (`"Engineering/Meetings"`, in any case); without it the page
 goes at the top of your default workspace. A title that matches no page,
 or more than one, stops the meeting at its start and lists what it found.
+Under a parent the page is a row of the table of meetings the parent is
+or shows (logbook makes one, "Meetings", when it shows none): dated, and
+with `--report` its other fields filled from the report.
 
 ### Left running
 

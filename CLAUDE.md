@@ -20,6 +20,9 @@ crates/engine/   the engine, a library: libparakeet loaded at run time (parakeet
                  the upload (codec.rs),
                  the meeting's report written by a language model (report.rs,
                  its endpoint: llm.rs, or the claude or codex CLI: llm_cli.rs),
+                 the fields of a meeting's row in brainy filled from its report
+                 (fields.rs), a question about past meetings made a query and
+                 answered from pages (answer.rs),
                  libparakeet and the models from the mirror (mirror.rs),
                  files replaced whole in a folder replicas share (store.rs);
                  a meeting's session, one thread each (session.rs), and what sessions
@@ -39,8 +42,9 @@ crates/client/   the client, a library the CLI and the app share: the audio (aud
                  kept until published (pending.rs) and finished later, waiting for
                  the server if need be (finishing.rs), the final transcript as Markdown
                  (transcript.rs), the report as a page in brainy (brainy.rs: never
-                 the transcript), speakers named from voices known on this computer
-                 (voices.rs), and for the app the meetings kept (history.rs) and the
+                 the transcript), questions about past meetings answered from the
+                 pages brainy finds by the person's own model (ask.rs), speakers
+                 named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs) and the
                  screenshots in their notes (shots.rs); a
                  recording cut into meetings at a long pause or a meeting's length
                  (series.rs: every channel cut at one sample)
@@ -133,6 +137,12 @@ scripts/app.sh dev                    # the app; `build` signs it (`cert` once p
   the meeting is finished, its header and the report (or the notes)
   under it (`meeting.rs`, `new_page`); the transcript stays on the
   client (`docs/decisions/2026-11-02-the-page-holds-the-report.md`).
+- **A meeting under a parent page is a row of a collection, with its
+  date and fields** (`new_page`, `fill_fields`): Ask finds meetings by a
+  query on them (client ask.rs). A meeting written as a page of its own
+  is found only by a search ranked by relevance, which among hundreds
+  answers "the last meeting on X" with an older one
+  (`docs/decisions/2026-11-30-questions-answered-by-logbook.md`).
 - **A final range's speaker slots are its own**: each range is diarized
   alone, so slot 0 of one range and of the next are unrelated; only
   voices (`speakers::Linker`) make them the meeting's speakers. Carrying a

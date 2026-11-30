@@ -25,8 +25,8 @@ use futures_util::{SinkExt, StreamExt};
 use logbook_engine::codec::{LiveEncoder, StreamEncoder};
 use logbook_engine::protocol::SAMPLE_RATE;
 use logbook_engine::protocol::{
-    ChannelConfig, ClientMessage, Codec, FinalState, Report, ReportRequest, ServerMessage,
-    SpeakerVoice, Started, Upload, Utterance, encode_audio,
+    ChannelConfig, ClientMessage, Codec, Fields, FieldsRequest, FinalState, Report, ReportRequest,
+    ServerMessage, SpeakerVoice, Started, Upload, Utterance, encode_audio,
 };
 use logbook_engine::recording::RangeReader;
 use serde::{Deserialize, Serialize};
@@ -853,6 +853,34 @@ pub async fn report(server: &Server, request: &ReportRequest) -> Result<String> 
     }
     let report: Report = response.json().await?;
     Ok(report.markdown)
+}
+
+/// The fields of the meeting's row in brainy, filled by the server's
+/// model (`POST /fields`).
+pub async fn fields(
+    server: &Server,
+    request: &FieldsRequest,
+) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let url = format!("{}/fields", server.http);
+    let response = server
+        .authorized(http()?.post(&url))
+        .json(request)
+        .send()
+        .await
+        .with_context(|| format!("could not reach {url}"))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_IMPLEMENTED {
+        bail!("the server has no language model to fill the meeting's fields");
+    }
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        bail!(
+            "the server could not fill the meeting's fields ({status}): {}",
+            text.trim()
+        );
+    }
+    let fields: Fields = response.json().await?;
+    Ok(fields.values)
 }
 
 pub enum Pass {

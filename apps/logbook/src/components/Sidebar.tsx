@@ -1,11 +1,12 @@
 // The meetings, the latest first and grouped by day, the one being
-// recorded on top, and the voices known by name and the settings at the bottom. A meeting's right
+// recorded on top, Ask (questions about past meetings, only when brainy is set up) under it, and the
+// voices known by name and the settings at the bottom. A meeting's right
 // click opens the system's menu (Rename, Delete); Backspace or Delete on its row
 // deletes it too, undone from the app's notice (App.tsx). Rename turns the
 // row into a field: Enter or leaving it saves (`rename_meeting`: the brainy
 // page too), Escape gives it up.
 import { useState, type MouseEvent } from 'react';
-import { Plus, Settings, Users } from 'lucide-react';
+import { MessageCircleQuestion, Plus, Settings, Users } from 'lucide-react';
 import { LogicalPosition } from '@tauri-apps/api/dpi';
 import { Menu } from '@tauri-apps/api/menu';
 import { android } from '../lib/platform.js';
@@ -16,6 +17,8 @@ interface Props {
   view: View;
   recorder: RecorderState | null;
   meetings: MeetingSummary[];
+  /** brainy set up: questions about past meetings are offered. */
+  brainy: boolean;
   onView: (view: View) => void;
   onDelete: (id: string) => void;
   onRenamed: () => void;
@@ -48,7 +51,7 @@ async function openMenu(e: MouseEvent, onRename: () => void, onDelete: () => voi
   await menu.popup(new LogicalPosition(e.clientX, e.clientY));
 }
 
-export function Sidebar({ view, recorder, meetings, onView, onDelete, onRenamed }: Props) {
+export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, onRenamed }: Props) {
   // The meeting whose row is a field.
   const [renaming, setRenaming] = useState<string | null>(null);
   const groups: { day: string; meetings: MeetingSummary[] }[] = [];
@@ -85,6 +88,16 @@ export function Sidebar({ view, recorder, meetings, onView, onDelete, onRenamed 
             </>
           )}
         </button>
+        {brainy && (
+          <button
+            type="button"
+            onClick={() => onView({ kind: 'ask' })}
+            className={`${row} ${view.kind === 'ask' ? active : ''}`}
+          >
+            <MessageCircleQuestion className="size-4 text-neutral-500" />
+            Ask
+          </button>
+        )}
       </div>
       <nav className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {groups.length === 0 && (

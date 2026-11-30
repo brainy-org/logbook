@@ -241,7 +241,7 @@ fn header(request: &ReportRequest) -> String {
 
 /// The Markdown past what models put around it: a `<think>` block, a
 /// code fence around the whole answer.
-pub(crate) fn clean(answer: &str) -> String {
+pub fn clean(answer: &str) -> String {
     let answer = match answer.rfind("</think>") {
         Some(i) => &answer[i + "</think>".len()..],
         None => answer,

@@ -6,7 +6,8 @@
 //! written as Markdown (transcript.rs), its report into brainy (brainy.rs), its
 //! speakers named from voices known on this computer (voices.rs), and,
 //! for the app, kept once published (history.rs), with the screenshots
-//! in its notes (shots.rs). Messages for the person go through
+//! in its notes (shots.rs); questions about past meetings answered from
+//! brainy's pages by the person's own model (ask.rs). Messages for the person go through
 //! `tracing` at info and warn: the CLI prints them, the app shows them.
 //!
 //! The `local` feature (default) is the backend in this process, with the
@@ -14,6 +15,7 @@
 //! links no model code (the Android app).
 
 pub mod aec;
+pub mod ask;
 pub mod audio;
 pub mod brainy;
 pub mod finishing;

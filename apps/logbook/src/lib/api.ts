@@ -30,6 +30,30 @@ export interface SettingsView {
   data: string;
 }
 
+/**
+ * brainy is set up: on, with its address and a token. Without it the
+ * pages offer nothing of brainy's (Open in brainy, Send to brainy, Ask).
+ */
+export function brainyConfigured(view: SettingsView): boolean {
+  const b = view.settings.brainy;
+  return b.enabled && b.url.trim() !== '' && view.secrets.brainyToken;
+}
+
+/** A page an answer cites as `[n]`: a meeting's page in brainy, or another of its pages. */
+export interface AnswerSource {
+  n: number;
+  page_id: string;
+  title: string;
+  url: string;
+}
+
+/** A question about past meetings, answered by the settings' model from brainy's pages. */
+export interface MeetingsAnswer {
+  markdown: string;
+  /** The pages it cites, by their number. */
+  sources: AnswerSource[];
+}
+
 export interface Devices {
   inputs: string[];
   outputs: string[];
@@ -253,6 +277,13 @@ export const api = {
   writeReport: (id: string) => invoke<MeetingView>('write_report', { id }),
   /** A meeting published without brainy, written to a new page. */
   sendToBrainy: (id: string) => invoke<MeetingView>('send_to_brainy', { id }),
+  /**
+   * A question about past meetings, after the conversation's `earlier` turns: the
+   * settings' language model answers from the pages brainy finds for it under the
+   * meetings' page (and nowhere else).
+   */
+  askMeetings: (question: string, earlier: { question: string; answer: string }[]) =>
+    invoke<MeetingsAnswer>('ask_meetings', { question, earlier }),
   /** A new title, here and on the brainy page; empty: "Meeting <start>". */
   renameMeeting: (id: string, title: string) =>
     invoke<MeetingView>('rename_meeting', { id, title }),

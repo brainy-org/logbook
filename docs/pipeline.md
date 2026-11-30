@@ -246,6 +246,25 @@ never sees the client's voices, so the client sends the Markdown
 it only with `--llm-url` or `--llm-provider claude|codex`; without a server the client asks the model
 itself (`LOGBOOK_LLM_URL` or `LOGBOOK_LLM_PROVIDER`, the app's settings).
 
+## Fields
+
+A meeting written under a parent page is a row of the meetings'
+collection there: the one the page is or shows, or one logbook makes in
+it ("Meetings": Date, Time, Duration (min), Project, Topics, People,
+Summary) when it shows none (client meeting.rs, `new_page`). Its date is
+set when the row is made; once the report is written, the report's
+model fills the collection's other fields from it
+(`crates/engine/src/fields.rs`, `fill_fields`, `POST /fields` on a
+server): text, numbers, selects, multi-selects and checkboxes, by the
+collection's own names and options, in the report's language. A select
+value the collection lacks is added as an option first (`extend`). The
+fields are what Ask queries (client ask.rs): a question about the last
+meeting on a subject is a filter and an order on them, which finds it
+among ten thousand meetings as among ten; a search ranked by relevance
+found an older one already among a hundred. A failure only warns: the
+meeting is published without them, and writing the report again fills
+them again.
+
 A CLI answers with the account it is signed in with on that machine
 (the person's subscription, no API key): one process per request, in an
 empty folder of its own, with no tools, MCP servers, settings or hooks

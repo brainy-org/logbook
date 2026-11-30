@@ -106,9 +106,12 @@ type Listed =
 export function SettingsPage({
   recording,
   onOpenVoices,
+  onSaved,
 }: {
   recording: boolean;
   onOpenVoices: () => void;
+  /** The settings as saved: the app shows brainy's parts only when it is set up. */
+  onSaved: (view: SettingsView) => void;
 }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [s, setS] = useState<Settings | null>(null);
@@ -146,7 +149,7 @@ export function SettingsPage({
     api.getSettings().then((v) => {
       setView(v);
       setS(v.settings);
-      if (v.settings.transcription === 'local')
+      if (v.settings.transcription === 'local' || v.settings.brainy.enabled)
         void listModels(v.settings.model.provider, v.settings.model.url);
     });
     if (!android) api.listDevices().then(setDevices, () => undefined);
@@ -177,6 +180,7 @@ export function SettingsPage({
     try {
       const v = await api.saveSettings(s, token, key, serverToken);
       setView(v);
+      onSaved(v);
       setS(v.settings);
       setToken(undefined);
       setKey(undefined);
@@ -434,14 +438,17 @@ export function SettingsPage({
               decisions, action items).{' '}
               {local
                 ? 'Without a server, the model below is used.'
-                : "On a server, the server's model is used (its --llm-provider, --llm-url): nothing below."}
+                : s.brainy.enabled
+                  ? "On a server, the server's model writes the report (its --llm-provider, --llm-url); the model below answers Ask."
+                  : "On a server, the server's model is used (its --llm-provider, --llm-url): nothing below."}
+              {local && s.brainy.enabled && ' It also answers Ask, from the reports in brainy.'}
             </p>
             <Toggle
               checked={s.model.report}
               onChange={(v) => update((n) => (n.model.report = v))}
               label="Write the report"
             />
-            {local && (
+            {(local || s.brainy.enabled) && (
               <>
                 <Field label="Provider">
                   <select

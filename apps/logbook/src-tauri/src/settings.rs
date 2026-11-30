@@ -186,6 +186,27 @@ impl Settings {
         std::fs::rename(&tmp, &path).with_context(|| format!("could not write {}", path.display()))
     }
 
+    /// The language model of the settings, whichever transcribes: it
+    /// answers the questions about past meetings (client ask.rs). None
+    /// until set (an API needs its address and a model).
+    pub fn llm(&self) -> Option<llm::Options> {
+        let provider = self.model.provider;
+        let set = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let (url, model) = match provider {
+            llm::Provider::Api => (set(&self.model.url)?, set(&self.model.name)?),
+            _ => (String::new(), set(&self.model.name).unwrap_or_default()),
+        };
+        Some(llm::Options {
+            provider,
+            url,
+            model,
+            key: Secret::ModelKey
+                .get()
+                .filter(|_| provider == llm::Provider::Api),
+            timeout: provider.timeout(),
+        })
+    }
+
     /// The language model here: only without a server, and only once set.
     #[cfg(not(target_os = "android"))]
     pub fn local_config(&self) -> local::Config {

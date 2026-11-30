@@ -20,10 +20,10 @@ use logbook_engine::finals::Finals;
 use logbook_engine::llm;
 use logbook_engine::mirror::{Fetching, Mirror};
 use logbook_engine::protocol::{
-    ChannelConfig, FinalState, PassProgress, ReportRequest, SpeakerVoice,
+    ChannelConfig, FieldsRequest, FinalState, PassProgress, ReportRequest, SpeakerVoice,
 };
 use logbook_engine::session::{self, Feed, Resume, Shared};
-use logbook_engine::{Engine, Options, batcher, report};
+use logbook_engine::{Engine, Options, batcher, fields, report};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 
@@ -141,6 +141,22 @@ impl Local {
             .context("no language model is set for the report")?;
         tokio::task::spawn_blocking(move || {
             report::write(&llm::agent(&options), &options, &request)
+        })
+        .await?
+    }
+
+    /// The fields of the meeting's row in brainy, filled by the model
+    /// configured (engine fields.rs).
+    pub async fn fields(
+        &self,
+        request: FieldsRequest,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let options = self
+            .config
+            .model()
+            .context("no language model is set for the report")?;
+        tokio::task::spawn_blocking(move || {
+            fields::write(&llm::agent(&options), &options, &request)
         })
         .await?
     }

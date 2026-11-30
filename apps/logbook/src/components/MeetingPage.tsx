@@ -27,9 +27,11 @@ interface Props {
   onChanged: () => void;
   /** Its title in the list: renamed there, this page follows. */
   listedTitle?: string;
+  /** brainy is set up (`brainyConfigured`): without it, nothing of brainy's is offered. */
+  brainy: boolean;
 }
 
-export function MeetingPage({ id, onDelete, onChanged, listedTitle }: Props) {
+export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Props) {
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [tab, setTab] = useState<Tab>('report');
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +152,7 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle }: Props) {
         data-tauri-drag-region
         className="flex h-11 shrink-0 items-center justify-end gap-1 px-4"
       >
-        {!meeting.page && (
+        {brainy && !meeting.page && (
           <button
             type="button"
             disabled={writing || sending}
@@ -163,7 +165,7 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle }: Props) {
             </span>
           </button>
         )}
-        {meeting.page && (
+        {brainy && meeting.page && (
           <button
             type="button"
             className={secondaryButtonSmClass}

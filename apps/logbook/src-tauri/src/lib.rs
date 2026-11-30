@@ -31,8 +31,8 @@ use std::sync::Mutex;
 use logbook_client::local;
 use logbook_client::meeting::{self, Backend, Renamed};
 use logbook_client::pending::Pending;
-use logbook_client::{audio, history, remote, voices};
-use logbook_engine::llm;
+use logbook_client::{ask, audio, history, remote, voices};
+use logbook_engine::{answer, llm};
 use serde::Serialize;
 #[cfg(not(target_os = "android"))]
 use tauri::Emitter;
@@ -59,6 +59,17 @@ struct App {
     calls: Calls,
     handle: AppHandle,
     logs: Logs,
+    /// Where `ask_meetings` looks, for the address and parent page it
+    /// was found for (`Scope`): resolved once, not at every question.
+    scope: Mutex<Option<Scope>>,
+}
+
+/// The meetings' parent page, the only place `ask_meetings` searches:
+/// its id, for the address and the reference in the settings (`key`).
+#[derive(Clone)]
+struct Scope {
+    key: String,
+    space: String,
 }
 
 impl App {
@@ -256,6 +267,67 @@ async fn check_brainy(app: State<'_, App>) -> Answer<()> {
         brainy.resolve_page(parent).await.map_err(text)?;
     }
     Ok(())
+}
+
+/// An earlier question of the conversation, and its answer.
+#[derive(serde::Deserialize)]
+struct EarlierTurn {
+    question: String,
+    answer: String,
+}
+
+/// A question about past meetings, after the `earlier` turns of the
+/// conversation (the pages keep it): answered by the settings' language
+/// model from the meetings under the meetings' parent page, and nowhere
+/// else (none set is an error): their collection queried on its fields,
+/// their text searched (client ask.rs). The pages match the sources to the
+/// kept meetings by page.
+#[tauri::command]
+async fn ask_meetings(
+    app: State<'_, App>,
+    question: String,
+    earlier: Vec<EarlierTurn>,
+) -> Answer<ask::Answer> {
+    let settings = app.settings();
+    if !settings.brainy.enabled {
+        return Err("brainy is off: turn it on in Settings".into());
+    }
+    let brainy = settings
+        .credentials()
+        .any(None)
+        .map_err(|_| "brainy needs its address and a token: set them in Settings".to_string())?;
+    let options = settings
+        .llm()
+        .ok_or("Set a language model in Settings, under the report: it answers the questions")?;
+    let parent = settings.brainy.parent.trim().to_string();
+    if parent.is_empty() {
+        return Err(
+            "Set the page meetings go under in Settings (brainy): Ask searches only there".into(),
+        );
+    }
+    let key = format!("{}\n{parent}", settings.brainy.url.trim());
+    let known = app.scope.lock().unwrap().clone().filter(|s| s.key == key);
+    let space = match known {
+        Some(scope) => scope.space,
+        None => {
+            let space = brainy.resolve_page(&parent).await.map_err(text)?;
+            *app.scope.lock().unwrap() = Some(Scope {
+                key,
+                space: space.clone(),
+            });
+            space
+        }
+    };
+    let earlier = earlier
+        .into_iter()
+        .map(|t| answer::Turn {
+            question: t.question,
+            answer: t.answer,
+        })
+        .collect();
+    ask::ask(&brainy, &space, options, earlier, &question)
+        .await
+        .map_err(text)
 }
 
 #[tauri::command]
@@ -570,7 +642,8 @@ async fn send_to_brainy(app: State<'_, App>, id: String) -> Answer<MeetingView> 
         .any(None)
         .map_err(|_| "brainy needs its address and a token: set them in Settings".to_string())?;
     let parent = Some(settings.brainy.parent.trim()).filter(|p| !p.is_empty());
-    let kept = meeting::send_to_brainy(&app.data, &id, &brainy, parent)
+    let backend = app.backend(&settings)?;
+    let kept = meeting::send_to_brainy(&backend, &app.data, &id, &brainy, parent)
         .await
         .map_err(text)?;
     Ok(view(kept))
@@ -804,6 +877,7 @@ pub fn run() {
                 calls: Calls::default(),
                 handle,
                 logs: logs.clone(),
+                scope: Mutex::new(None),
             });
             let app = tauri_app.state::<App>();
             app.preload();
@@ -849,6 +923,7 @@ pub fn run() {
             speaker_candidates,
             write_report,
             send_to_brainy,
+            ask_meetings,
             save_meeting_notes,
             delete_meeting,
             restore_meeting,

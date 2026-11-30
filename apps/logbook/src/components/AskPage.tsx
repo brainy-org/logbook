@@ -1,0 +1,189 @@
+// Questions about past meetings, as a conversation: "what do we have to do on
+// the release next time?". The answer is written by the language model of the
+// settings, never brainy's, from the pages brainy finds for the question
+// (src-tauri `ask_meetings`, client ask.rs); only when brainy is set up. Each
+// answer lists the pages it cites: a meeting kept here opens here, any other
+// page in brainy. The conversation lives in App.tsx, so it survives moving
+// between pages and an answer still on its way lands in it; it is not saved.
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { ArrowUp, ExternalLink, FileText, SquarePen } from 'lucide-react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { android } from '../lib/platform.js';
+import { api, type AnswerSource, type MeetingSummary, type MeetingsAnswer } from '../lib/api.js';
+import { Markdown } from './Markdown.js';
+import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
+
+/** A question and, once back, its answer or why there is none. */
+export interface AskTurn {
+  question: string;
+  answer: MeetingsAnswer | null;
+  error: string | null;
+}
+
+/** The page id at the end of a brainy address, `…/w/<workspace>/<page>`. */
+function pageId(url: string): string {
+  return url.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() ?? '';
+}
+
+interface Props {
+  meetings: MeetingSummary[];
+  turns: AskTurn[];
+  setTurns: Dispatch<SetStateAction<AskTurn[]>>;
+  onOpenMeeting: (id: string) => void;
+}
+
+export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
+  const [draft, setDraft] = useState('');
+  const end = useRef<HTMLDivElement>(null);
+  const waiting = turns.some((t) => !t.answer && !t.error);
+
+  const byPage = useMemo(() => {
+    const map = new Map<string, MeetingSummary>();
+    for (const m of meetings) if (m.page) map.set(pageId(m.page), m);
+    return map;
+  }, [meetings]);
+
+  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [turns.length, waiting]);
+
+  const send = async () => {
+    const question = draft.trim();
+    if (!question || waiting) return;
+    // The turns answered before it: the model reads them with the question.
+    const earlier = turns.flatMap((t) =>
+      t.answer ? [{ question: t.question, answer: t.answer.markdown }] : [],
+    );
+    setDraft('');
+    const i = turns.length;
+    setTurns((all) => [...all, { question, answer: null, error: null }]);
+    const settle = (change: Partial<AskTurn>) =>
+      setTurns((all) => all.map((t, j) => (j === i ? { ...t, ...change } : t)));
+    try {
+      settle({ answer: await api.askMeetings(question, earlier) });
+    } catch (e) {
+      settle({ error: String(e) });
+    }
+  };
+
+  const open = (source: AnswerSource) => {
+    const meeting = byPage.get(source.page_id);
+    if (meeting) onOpenMeeting(meeting.id);
+    else void openUrl(source.url);
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <header data-tauri-drag-region className="flex h-11 shrink-0 items-center justify-end px-4">
+        {turns.length > 0 && (
+          <button
+            type="button"
+            disabled={waiting}
+            className={secondaryButtonSmClass}
+            onClick={() => setTurns([])}
+          >
+            <span className="flex items-center gap-1.5">
+              <SquarePen className="size-3.5" />
+              New conversation
+            </span>
+          </button>
+        )}
+      </header>
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-2xl px-10 pb-6 max-sm:px-4">
+          {turns.length === 0 && (
+            <div className="pt-[18vh]">
+              <h1 className="text-2xl font-semibold tracking-tight">Ask your meetings</h1>
+              <p className={`mt-2 text-sm ${mutedTextClass}`}>
+                Ask about what was said, decided or left to do. The answer comes from the
+                meetings&apos; reports in brainy, written by the language model in your settings.
+              </p>
+            </div>
+          )}
+          {turns.map((turn, i) => (
+            <div key={i} className="mt-6">
+              <div className="flex justify-end">
+                <p className="max-w-[85%] rounded-2xl bg-neutral-100 px-3.5 py-2 text-sm whitespace-pre-wrap dark:bg-neutral-800">
+                  {turn.question}
+                </p>
+              </div>
+              <div className="mt-3">
+                {!turn.answer && !turn.error && (
+                  <p className="animate-pulse text-sm text-neutral-500">Reading the meetings…</p>
+                )}
+                {turn.error && (
+                  <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">
+                    {turn.error}
+                  </p>
+                )}
+                {turn.answer && (
+                  <>
+                    <Markdown text={turn.answer.markdown} />
+                    {turn.answer.sources.length > 0 && (
+                      <ul className="mt-2 flex flex-col gap-0.5">
+                        {turn.answer.sources.map((s) => {
+                          const meeting = byPage.get(s.page_id);
+                          const Icon = meeting ? FileText : ExternalLink;
+                          return (
+                            <li key={s.n}>
+                              <button
+                                type="button"
+                                onClick={() => open(s)}
+                                title={meeting ? 'Open the meeting' : 'Open in brainy'}
+                                className="flex max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-900"
+                              >
+                                <span className="tabular-nums text-neutral-500">[{s.n}]</span>
+                                <Icon className="size-3.5 shrink-0 text-neutral-400" />
+                                <span className="truncate">{meeting?.title ?? s.title}</span>
+                                {meeting && (
+                                  <span className="shrink-0 text-neutral-500">
+                                    {new Date(meeting.started).toLocaleDateString(undefined, {
+                                      day: 'numeric',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })}
+                                  </span>
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+          <div ref={end} />
+        </div>
+      </div>
+      <div className="shrink-0 px-10 pb-5 max-sm:px-4 max-sm:pb-3">
+        <div className="mx-auto flex max-w-2xl items-end gap-2 rounded-xl border border-neutral-300 bg-white p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 dark:border-neutral-600 dark:bg-neutral-900">
+          <textarea
+            value={draft}
+            autoFocus={!android}
+            rows={1}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            placeholder="What do we have to do on the release next time?"
+            aria-label="Your question"
+            className="field-sizing-content max-h-40 min-h-7 flex-1 resize-none bg-transparent px-1.5 py-1 text-sm outline-none"
+          />
+          <button
+            type="button"
+            aria-label="Ask"
+            disabled={!draft.trim() || waiting}
+            onClick={() => void send()}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-fill text-white hover:opacity-90 disabled:opacity-40"
+          >
+            <ArrowUp className="size-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

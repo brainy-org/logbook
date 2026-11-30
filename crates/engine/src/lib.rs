@@ -10,6 +10,7 @@
 //! protocol, the Opus codec, recordings, the language model's report
 //! (plain HTTP, or a CLI's subprocess). The Android app is built so: it links no model code.
 
+pub mod answer;
 #[cfg(feature = "models")]
 pub mod batcher;
 #[cfg(feature = "models")]
@@ -17,6 +18,7 @@ pub mod channel;
 pub mod codec;
 pub mod conditioning;
 pub mod echo;
+pub mod fields;
 #[cfg(feature = "models")]
 pub mod final_pass;
 #[cfg(feature = "models")]

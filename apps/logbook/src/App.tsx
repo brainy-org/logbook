@@ -1,11 +1,13 @@
 // The app's frame: the meetings on the left, and on the right the meeting
-// being recorded, a past meeting, the voices known by name, or the settings. The recorder's state
+// being recorded, a past meeting, questions about past meetings (when brainy is set up),
+// the voices known by name, or the settings. The recorder's state
 // and the live transcript live here, so that they survive moving between
 // views while a meeting is recorded.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import {
   api,
+  brainyConfigured,
   events,
   subscribe,
   type Call,
@@ -25,9 +27,14 @@ import { MeetingPage } from './components/MeetingPage.js';
 import { SettingsPage } from './components/SettingsPage.js';
 import { Home } from './components/Home.js';
 import { VoicesPage } from './components/VoicesPage.js';
+import { AskPage, type AskTurn } from './components/AskPage.js';
 
 export type View =
-  { kind: 'home' } | { kind: 'meeting'; id: string } | { kind: 'voices' } | { kind: 'settings' };
+  | { kind: 'home' }
+  | { kind: 'meeting'; id: string }
+  | { kind: 'ask' }
+  | { kind: 'voices' }
+  | { kind: 'settings' };
 
 /** How long a deleted meeting can be brought back. */
 const UNDO_MS = 8000;
@@ -61,6 +68,10 @@ export function App() {
   const [updateClosed, setUpdateClosed] = useState(false);
   // At phone width the sidebar is a drawer, open over the page.
   const [drawer, setDrawer] = useState(false);
+  // brainy set up (on, its address and a token): its parts are shown only then.
+  const [brainy, setBrainy] = useState(false);
+  // The conversation about past meetings, kept while other pages are shown.
+  const [askTurns, setAskTurns] = useState<AskTurn[]>([]);
   const show = (next: View) => {
     setView(next);
     setDrawer(false);
@@ -77,6 +88,10 @@ export function App() {
     api.getLogs().then(setLogs);
     api.modelsState().then(setModels);
     api.callState().then(setCall);
+    api.getSettings().then(
+      (v) => setBrainy(brainyConfigured(v)),
+      () => undefined,
+    );
     if (!android) api.updateState().then(setUpdate, () => undefined);
     return subscribe(
       events.update((u) => {
@@ -186,7 +201,22 @@ export function App() {
   const recording = recorder !== null;
   let main;
   if (view.kind === 'settings') {
-    main = <SettingsPage recording={recording} onOpenVoices={() => show({ kind: 'voices' })} />;
+    main = (
+      <SettingsPage
+        recording={recording}
+        onOpenVoices={() => show({ kind: 'voices' })}
+        onSaved={(v) => setBrainy(brainyConfigured(v))}
+      />
+    );
+  } else if (view.kind === 'ask' && brainy) {
+    main = (
+      <AskPage
+        meetings={meetings}
+        turns={askTurns}
+        setTurns={setAskTurns}
+        onOpenMeeting={(id) => show({ kind: 'meeting', id })}
+      />
+    );
   } else if (view.kind === 'voices') {
     main = <VoicesPage meetings={meetings} onOpenMeeting={(id) => show({ kind: 'meeting', id })} />;
   } else if (view.kind === 'meeting') {
@@ -197,6 +227,7 @@ export function App() {
         onDelete={() => void deleteMeeting(view.id)}
         onChanged={refresh}
         listedTitle={meetings.find((m) => m.id === view.id)?.title}
+        brainy={brainy}
       />
     );
   } else if (recorder) {
@@ -256,6 +287,7 @@ export function App() {
           view={view}
           recorder={recorder}
           meetings={meetings}
+          brainy={brainy}
           onView={show}
           onDelete={(id) => void deleteMeeting(id)}
           onRenamed={refresh}
