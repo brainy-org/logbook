@@ -5,9 +5,10 @@ year's collection, "Logbook 2026", "Logbook 2027"…, by the meeting's
 start (client meeting.rs, `Pages::meetings`). logbook makes it at the
 year's first meeting, inline in the parent above the year before (the
 latest year on top), and turns the year before into a sub-page linked
-where it was (`make_collection_page`: its id, rows and views stay), with
-the fields of the newest
-collection there and their options (client brainy.rs, `year_properties`).
+where it was (`make_collection_page`: its id, rows and views stay). The
+new year is made like the newest collection there: brainy's
+`create_collection` with `like` copies its properties, options and views
+(a board, a calendar, their filters and columns), without rows.
 Ask runs its one query on every year's collection, the newest first, and
 merges the rows in the query's order and limit (client ask.rs, `merged`).
 
@@ -58,13 +59,15 @@ filtered on the project, in the project's page.
   warning.
 - **No icon**: brainy refuses one on an inline collection, and the
   collection would not be made.
-- **Views are not copied**: a new year has brainy's default table; a
-  board or a calendar of the year before is made again by hand.
-- **Fields copied**: those `create_collection` makes from a name and
-  options (text, number, select, multi-select, status, date, checkbox,
-  url, email, phone, person, the times and authors); a relation, formula,
-  rollup or button needs settings `query_collection` does not describe.
-  A date is added if none is copied: the meeting's goes there.
+- **Copied by brainy, not by logbook** (`like`): logbook first copied
+  the fields it could read (`query_collection` describes no view's
+  grouping, filters or columns, nor a relation's target), and a new year
+  came without the board, the calendar and the relation. brainy copies
+  its own records whole: the same property ids, so the views' grouping,
+  filters and columns still name them. A two-way relation becomes
+  one-way, as in a duplicated page: its other side is the year before's
+  (a To-do column linking one year's meetings only); a link to a meeting
+  that must hold across years is a URL property.
 - **Ask** makes its plan on the newest collection's fields, which the
   others were copied from. A query an older year refuses (a field it
   lacks) falls back, for every year, to the latest meetings and the

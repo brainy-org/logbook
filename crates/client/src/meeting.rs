@@ -437,14 +437,16 @@ impl Pages for Brainy {
             // The settings name a collection: every year goes there.
             return Ok(collection);
         }
-        // The newest collection there is the one to copy.
-        let template = match shelf.first() {
-            Some(newest) => self.collection_of(&newest.page_id).await?,
-            None => None,
-        };
-        let properties = brainy::year_properties(template.as_ref());
+        // The newest collection there is made again, its properties and
+        // views (a board, a calendar, a relation) with no rows; logbook's
+        // own fields with none.
         let title = brainy::year_title(year);
-        let id = self.create_collection(parent, &title, &properties).await?;
+        let fresh = brainy::meetings_properties();
+        let shape = match shelf.first() {
+            Some(newest) => brainy::Shape::Like(&newest.page_id),
+            None => brainy::Shape::Properties(&fresh),
+        };
+        let id = self.create_collection(parent, &title, shape).await?;
         info!("\"{title}\" made in the parent page, for the meetings of {year}");
         // brainy puts it at the end of the page: the latest year goes on
         // top, above the newest there, which becomes a sub-page linked

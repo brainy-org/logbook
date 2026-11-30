@@ -253,12 +253,11 @@ there, "Logbook <year>" by the meeting's start (client meeting.rs,
 `Pages::meetings`). At a year's first meeting logbook makes it, inline in
 the page above the newest collection there, which becomes a sub-page
 linked where it was (the page shows this year's meetings, the years before
-are a click away), with
-the fields of the newest collection there (their options
-too; a relation, a formula, a rollup or a button is not copied, and a
-date is added if there is none), or with its own ("Date, Time, Duration
-(min), Project, Topics, People, Summary") when there is none (client
-brainy.rs, `year_properties`). A parent that is a collection itself holds
+are a click away), made like the newest collection there
+(brainy's `create_collection` with `like`: its properties, options and
+views, no rows; a two-way relation becomes one-way), or with logbook's
+own fields ("Date, Time, Duration (min), Project, Topics, People,
+Summary") when there is none (client brainy.rs, `Shape`). A parent that is a collection itself holds
 every year. A collection made before the years (any other title) keeps
 its meetings and is still read by Ask; renamed "Logbook <year>" it is
 that year's. Its date is

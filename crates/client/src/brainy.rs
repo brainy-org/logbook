@@ -110,31 +110,6 @@ pub const MEETINGS: &[(&str, &str)] = &[
     ("Summary", "text"),
 ];
 
-/// Property types a year's collection copies from the one before: those
-/// `create_collection` makes from a name and options alone. A relation, a
-/// formula, a rollup or a button needs settings `query_collection` does
-/// not describe, and is left out.
-const COPIED: &[&str] = &[
-    "text",
-    "number",
-    "select",
-    "multi_select",
-    "status",
-    "date",
-    "checkbox",
-    "url",
-    "email",
-    "phone",
-    "person",
-    "created_time",
-    "last_edited_time",
-    "created_by",
-    "last_edited_by",
-];
-
-/// brainy's most options of one property in `create_collection`.
-const MAX_OPTIONS: usize = 100;
-
 /// A page as `list_pages` lists it: a page, or a collection
 /// (`collection`, `inline_collection`).
 #[derive(Clone, Debug, Deserialize)]
@@ -144,6 +119,13 @@ pub struct Listed {
     pub url: String,
     #[serde(default, rename = "type")]
     pub kind: String,
+}
+
+/// What a new collection is made from.
+pub enum Shape<'a> {
+    /// Another collection's properties and views.
+    Like(&'a str),
+    Properties(&'a [Property]),
 }
 
 /// The title of a year's collection of meetings.
@@ -171,33 +153,17 @@ pub fn shelf(listed: Vec<Listed>) -> Vec<Listed> {
     shelf
 }
 
-/// The properties a new year's collection is made with: the `template`'s
-/// (the newest collection there, its options too) that can be copied,
-/// or `MEETINGS` without one; a date in any case, where the meeting's
-/// goes. The title property is made by brainy itself.
-pub fn year_properties(template: Option<&Collection>) -> Vec<Property> {
-    let fresh = |(name, kind): &(&str, &str)| Property {
-        name: name.to_string(),
-        kind: kind.to_string(),
-        options: Vec::new(),
-    };
-    let Some(template) = template else {
-        return MEETINGS.iter().map(fresh).collect();
-    };
-    let mut copied: Vec<Property> = template
-        .properties
+/// The properties of a collection logbook makes with no other to copy:
+/// `MEETINGS`. The title property is made by brainy itself.
+pub fn meetings_properties() -> Vec<Property> {
+    MEETINGS
         .iter()
-        .filter(|p| COPIED.contains(&p.kind.as_str()))
-        .map(|p| Property {
-            name: p.name.clone(),
-            kind: p.kind.clone(),
-            options: p.options.iter().take(MAX_OPTIONS).cloned().collect(),
+        .map(|(name, kind)| Property {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            options: Vec::new(),
         })
-        .collect();
-    if !copied.iter().any(|p| p.kind == "date") {
-        copied.insert(0, fresh(&MEETINGS[0]));
-    }
-    copied
+        .collect()
 }
 
 /// What `search` found: the pages, best first, and why it searched by
@@ -397,35 +363,37 @@ impl Brainy {
         Ok(collections)
     }
 
-    /// A collection of `properties` (name, type, options) shown in
-    /// `parent`'s text; its id.
+    /// A collection shown in `parent`'s text, with `properties` (name,
+    /// type, options), or `like` another: its properties and views, with
+    /// no rows (brainy's `create_collection`, `like`); its id.
     pub async fn create_collection(
         &self,
         parent: &str,
         title: &str,
-        properties: &[Property],
+        shape: Shape<'_>,
     ) -> Result<String> {
         #[derive(Deserialize)]
         struct Made {
             collection_id: String,
         }
-        let properties: Vec<_> = properties
-            .iter()
-            .map(|p| {
-                let mut spec = json!({ "name": p.name, "type": p.kind });
-                if !p.options.is_empty() {
-                    spec["options"] = json!(p.options);
-                }
-                spec
-            })
-            .collect();
         // No icon: brainy refuses one on an inline collection.
-        let body = json!({
-            "title": title,
-            "inline": true,
-            "parent_id": parent,
-            "properties": properties,
-        });
+        let mut body = json!({ "title": title, "inline": true, "parent_id": parent });
+        match shape {
+            Shape::Like(collection) => body["like"] = json!(collection),
+            Shape::Properties(properties) => {
+                let specs: Vec<_> = properties
+                    .iter()
+                    .map(|p| {
+                        let mut spec = json!({ "name": p.name, "type": p.kind });
+                        if !p.options.is_empty() {
+                            spec["options"] = json!(p.options);
+                        }
+                        spec
+                    })
+                    .collect();
+                body["properties"] = json!(specs);
+            }
+        }
         let made: Made = self
             .send(Method::POST, "/api/v1/collections", &body)
             .await?;
@@ -955,41 +923,6 @@ mod tests {
         // A page titled like a year is no collection; one made before the
         // years comes last.
         assert_eq!(titles, ["Logbook 2027", "Logbook 2026", "Transcript"]);
-    }
-
-    #[test]
-    fn a_new_year_copies_the_fields_of_the_last() {
-        let property = |name: &str, kind: &str, options: &[&str]| Property {
-            name: name.into(),
-            kind: kind.into(),
-            options: options.iter().map(|o| o.to_string()).collect(),
-        };
-        let last = Collection {
-            id: "c".into(),
-            properties: vec![
-                property("Name", "title", &[]),
-                property("Data", "date", &[]),
-                property("Progetto", "select", &["BCservice", "Arvel"]),
-                property("Clienti", "relation", &[]),
-            ],
-        };
-        assert_eq!(
-            year_properties(Some(&last)),
-            vec![
-                property("Data", "date", &[]),
-                property("Progetto", "select", &["BCservice", "Arvel"]),
-            ]
-        );
-        // Without a date, one is added: the meeting's goes there.
-        let undated = Collection {
-            id: "c".into(),
-            properties: vec![property("Progetto", "select", &[])],
-        };
-        let made = year_properties(Some(&undated));
-        assert_eq!(made[0], property("Date", "date", &[]));
-        assert_eq!(made[1], property("Progetto", "select", &[]));
-        // Nothing to copy: logbook's own.
-        assert_eq!(year_properties(None).len(), MEETINGS.len());
     }
 
     #[test]
