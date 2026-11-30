@@ -446,6 +446,22 @@ impl Pages for Brainy {
         let title = brainy::year_title(year);
         let id = self.create_collection(parent, &title, &properties).await?;
         info!("\"{title}\" made in the parent page, for the meetings of {year}");
+        // brainy puts it at the end of the page: the latest year goes on
+        // top, above the newest there, which becomes a sub-page linked
+        // where it was: the page shows this year's meetings, the years
+        // before are a click away. A failure only warns.
+        if let Some(newest) = shelf.first()
+            && brainy::year_of(&newest.title).is_none_or(|y| y < year)
+        {
+            if let Err(error) = self.move_before(&id, &newest.page_id).await {
+                warn!("\"{title}\" stays at the end of the page: {error:#}");
+            }
+            if newest.kind == "inline_collection"
+                && let Err(error) = self.make_collection_page(&newest.page_id).await
+            {
+                warn!("\"{}\" stays in the page: {error:#}", newest.title);
+            }
+        }
         // Read back: its title property, as brainy named it.
         self.collection_of(&id)
             .await?

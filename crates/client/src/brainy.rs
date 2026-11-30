@@ -419,9 +419,9 @@ impl Brainy {
                 spec
             })
             .collect();
+        // No icon: brainy refuses one on an inline collection.
         let body = json!({
             "title": title,
-            "icon": "🎙️",
             "inline": true,
             "parent_id": parent,
             "properties": properties,
@@ -430,6 +430,32 @@ impl Brainy {
             .send(Method::POST, "/api/v1/collections", &body)
             .await?;
         Ok(made.collection_id)
+    }
+
+    /// Turns an inline collection into a sub-page of the page it is in,
+    /// linked where it was: its id, rows and views stay.
+    pub async fn make_collection_page(&self, collection: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/api/v1/collections/{collection}/make-page"),
+                &serde_json::Value::Null,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Moves `block` (an inline collection too) right before `before`, in
+    /// the page that holds it.
+    pub async fn move_before(&self, block: &str, before: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/api/v1/blocks/{block}/move"),
+                &json!({ "before_block_id": before }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// The rows of `collection` that `query` finds (`filters`, `match`,

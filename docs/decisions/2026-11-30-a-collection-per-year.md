@@ -3,7 +3,10 @@
 **Verdict.** Under the settings' parent page, a meeting is a row of its
 year's collection, "Logbook 2026", "Logbook 2027"…, by the meeting's
 start (client meeting.rs, `Pages::meetings`). logbook makes it at the
-year's first meeting, inline in the parent, with the fields of the newest
+year's first meeting, inline in the parent above the year before (the
+latest year on top), and turns the year before into a sub-page linked
+where it was (`make_collection_page`: its id, rows and views stay), with
+the fields of the newest
 collection there and their options (client brainy.rs, `year_properties`).
 Ask runs its one query on every year's collection, the newest first, and
 merges the rows in the query's order and limit (client ask.rs, `merged`).
@@ -42,6 +45,21 @@ filtered on the project, in the project's page.
   Renamed "Logbook <year>", it is that year's.
 - **A parent that is a collection itself** holds every year: it can hold
   no collection inside.
+- **The latest year on top**: brainy adds an inline collection at the end
+  of the page; logbook moves it right before the newest collection there
+  (`move_before`), so text above the tables stays above. A meeting of a
+  year older than every collection there (finished late) leaves its
+  year's at the end. A failed move only warns.
+- **The years before are sub-pages**: the parent shows this year's
+  meetings, the ones looked at most, and a link per year before (one
+  page per year with the collection inside would add a click and a level
+  for logbook to look into). A linked view is not turned into a page
+  (brainy refuses: its collection lives elsewhere); it stays, with a
+  warning.
+- **No icon**: brainy refuses one on an inline collection, and the
+  collection would not be made.
+- **Views are not copied**: a new year has brainy's default table; a
+  board or a calendar of the year before is made again by hand.
 - **Fields copied**: those `create_collection` makes from a name and
   options (text, number, select, multi-select, status, date, checkbox,
   url, email, phone, person, the times and authors); a relation, formula,
@@ -56,7 +74,7 @@ filtered on the project, in the project's page.
 
 Per meeting written: one `list_pages` of the parent and one
 `query_collection` of its year's collection; at a year's first meeting,
-one more each and a `create_collection`. Per question: one query per
+one more each, a `create_collection`, a move and a `make_collection_page`. Per question: one query per
 year (ten after ten years), in turn; the rows merged are at most the
 plan's limit per year. Two meetings finished at once as a year begins
 can both make "Logbook <year>": the first is written to after, and Ask

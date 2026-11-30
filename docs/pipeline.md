@@ -251,7 +251,10 @@ itself (`LOGBOOK_LLM_URL` or `LOGBOOK_LLM_PROVIDER`, the app's settings).
 A meeting written under a parent page is a row of its year's collection
 there, "Logbook <year>" by the meeting's start (client meeting.rs,
 `Pages::meetings`). At a year's first meeting logbook makes it, inline in
-the page, with the fields of the newest collection there (their options
+the page above the newest collection there, which becomes a sub-page
+linked where it was (the page shows this year's meetings, the years before
+are a click away), with
+the fields of the newest collection there (their options
 too; a relation, a formula, a rollup or a button is not copied, and a
 date is added if there is none), or with its own ("Date, Time, Duration
 (min), Project, Topics, People, Summary") when there is none (client

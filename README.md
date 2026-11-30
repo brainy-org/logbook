@@ -192,7 +192,8 @@ goes at the top of your default workspace. A title that matches no page,
 or more than one, stops the meeting at its start and lists what it found.
 Under a parent the page is a row of that year's table of meetings in it,
 "Logbook 2026", "Logbook 2027"… (logbook makes it at the year's first
-meeting, with the fields of the year before): dated, and with `--report`
+meeting, on top, with the fields of the year before, which becomes a
+sub-page): dated, and with `--report`
 its other fields filled from the report. A parent that is itself a table
 holds every year.
 
