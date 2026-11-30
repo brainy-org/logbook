@@ -67,7 +67,8 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
     <aside className="flex w-60 shrink-0 flex-col border-r border-neutral-200 bg-sidebar dark:border-neutral-800">
       {/* Room for the window's buttons, and a handle to drag it by. */}
       <div data-tauri-drag-region className="h-11 shrink-0" />
-      <div className="px-2">
+      {/* The actions, apart from the list of meetings under them. */}
+      <div className="border-b border-neutral-200 px-2 pb-2 dark:border-neutral-800">
         <button
           type="button"
           onClick={() => onView({ kind: 'home' })}
@@ -99,7 +100,10 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
           </button>
         )}
       </div>
-      <nav className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-2">
+        <h2 className="px-2 pb-2 text-[11px] font-semibold tracking-wide text-neutral-400 uppercase dark:text-neutral-500">
+          Meetings
+        </h2>
         {groups.length === 0 && (
           <p className="px-2 py-6 text-center text-xs text-neutral-500">
             Your meetings will be listed here.
