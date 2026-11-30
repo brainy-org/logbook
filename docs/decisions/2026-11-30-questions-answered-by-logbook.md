@@ -37,9 +37,10 @@ descending) finds the latest among ten thousand as among ten, in brainy's
 database. The fields are filled where the meeting is known best: from its
 report, by the model that wrote it. The collection is the person's
 (theirs had Italian names and their own options): the model fills its
-fields and plans on its schema, no names fixed by logbook. With none in
-the parent, logbook makes one ("Meetings": Date, Time, Duration (min),
-Project, Topics, People, Summary).
+fields and plans on its schema, no names fixed by logbook. There is one
+per year, "Logbook <year>", each made with the fields of the one before
+(`2026-11-30-a-collection-per-year.md`); the plan is made on the newest's
+fields and run on every year's.
 
 The page's creation date is not the meeting's: pages imported or moved
 carry the day they were moved. The date is a field, set from the meeting.

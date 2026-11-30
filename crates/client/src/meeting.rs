@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, FixedOffset, Local};
+use chrono::{DateTime, Datelike, FixedOffset, Local};
 use logbook_engine::fields;
 use logbook_engine::protocol::{
     ChannelConfig, Field, FieldsRequest, PassPhase, PassProgress, ReportRequest, SpeakerVoice,
@@ -22,7 +22,7 @@ use serde::Serialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::brainy::{self, Brainy, Collection, Page, Property};
+use crate::brainy::{self, Brainy, Collection, Page};
 use crate::finishing::{self, Transient};
 #[cfg(feature = "local")]
 use crate::local;
@@ -402,9 +402,10 @@ pub(crate) trait Pages {
         markdown: &str,
         properties: Option<&serde_json::Value>,
     ) -> Result<Page>;
-    /// The collection of the meetings `parent` is or shows, made in it
-    /// when it shows none.
-    async fn meetings(&self, parent: &str) -> Result<Collection>;
+    /// The collection of `year`'s meetings under `parent`: its
+    /// "Logbook <year>", made there when missing (`year_collection`), or
+    /// `parent` itself when it is a collection.
+    async fn meetings(&self, parent: &str, year: i32) -> Result<Collection>;
 }
 
 impl Pages for Brainy {
@@ -418,31 +419,44 @@ impl Pages for Brainy {
         Brainy::create_page(self, title, parent, markdown, properties).await
     }
 
-    async fn meetings(&self, parent: &str) -> Result<Collection> {
-        if let Some(collection) = self.collection_of(parent).await? {
+    async fn meetings(&self, parent: &str, year: i32) -> Result<Collection> {
+        let shelf = self.shelf(parent).await?;
+        if let Some(listed) = shelf
+            .iter()
+            .find(|l| brainy::year_of(&l.title) == Some(year))
+        {
+            return self
+                .collection_of(&listed.page_id)
+                .await?
+                .with_context(|| format!("\"{}\" is not a collection", listed.title));
+        }
+        if shelf.is_empty()
+            && let Some(collection) = self.collection_of(parent).await?
+            && collection.id == parent
+        {
+            // The settings name a collection: every year goes there.
             return Ok(collection);
         }
-        let id = self
-            .create_collection(parent, "Meetings", brainy::MEETINGS)
-            .await?;
-        info!("a collection of the meetings made in the parent page");
-        let mut properties = vec![Property {
-            name: "Name".into(),
-            kind: "title".into(),
-            options: Vec::new(),
-        }];
-        properties.extend(brainy::MEETINGS.iter().map(|(name, kind)| Property {
-            name: name.to_string(),
-            kind: kind.to_string(),
-            options: Vec::new(),
-        }));
-        Ok(Collection { id, properties })
+        // The newest collection there is the one to copy.
+        let template = match shelf.first() {
+            Some(newest) => self.collection_of(&newest.page_id).await?,
+            None => None,
+        };
+        let properties = brainy::year_properties(template.as_ref());
+        let title = brainy::year_title(year);
+        let id = self.create_collection(parent, &title, &properties).await?;
+        info!("\"{title}\" made in the parent page, for the meetings of {year}");
+        // Read back: its title property, as brainy named it.
+        self.collection_of(&id)
+            .await?
+            .with_context(|| format!("\"{title}\" is not a collection"))
     }
 }
 
 /// The page of `kept`, with its header only: the report, or the notes
 /// without one, go under it (`put_report`). Under `parent` (an id) it is
-/// a row of the meetings' collection there (`Pages::meetings`), its date
+/// a row of its year's collection of meetings there (`Pages::meetings`:
+/// "Logbook 2026", by the meeting's start), its date
 /// set at once and its other fields once the report is written
 /// (`fill_fields`): what Ask queries. Without a parent, at the top. The
 /// transcript never goes to brainy: it stays in the history. A parent
@@ -460,7 +474,7 @@ async fn new_page(b: &impl Pages, kept: &history::Kept, parent: Option<&str>) ->
         header.push_str(&format!(" · Note: {}", kept.warnings.join("; ")));
     }
     let collection = match parent {
-        Some(parent) => match b.meetings(parent).await {
+        Some(parent) => match b.meetings(parent, started.year()).await {
             Ok(collection) => Some(collection),
             Err(error) if page_gone(&error) => {
                 warn!("{error:#}: the meeting's page is made at the top instead");
@@ -1325,6 +1339,7 @@ pub(crate) async fn meeting_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brainy::Property;
 
     #[test]
     fn a_step_reads_as_the_pages_expect() {
@@ -1407,7 +1422,7 @@ mod tests {
 
     /// brainy in memory: the pages created, under which parent, with
     /// what and which properties; a parent "gone" was deleted. Every
-    /// other parent shows the collection `rows-<parent>`, with a date.
+    /// other parent shows the collection `rows-<parent>-<year>`, with a date.
     /// A page created: its title, parent, Markdown and properties.
     type Created = (String, Option<String>, String, Option<serde_json::Value>);
 
@@ -1445,12 +1460,12 @@ mod tests {
             })
         }
 
-        async fn meetings(&self, parent: &str) -> Result<Collection> {
+        async fn meetings(&self, parent: &str, year: i32) -> Result<Collection> {
             if parent == "gone" {
                 return Err(gone());
             }
             Ok(Collection {
-                id: format!("rows-{parent}"),
+                id: format!("rows-{parent}-{year}"),
                 properties: vec![Property {
                     name: "Data".into(),
                     kind: "date".into(),
@@ -1510,9 +1525,9 @@ mod tests {
         let page = new_page(&fake, &kept, Some("parent")).await.unwrap();
         let (title, parent, markdown, properties) = fake.created.lock().unwrap()[0].clone();
         assert_eq!(title, "Meeting 2026-10-29 09:07");
-        // A row of the parent's collection, dated at once.
-        assert_eq!(parent.as_deref(), Some("rows-parent"));
-        assert_eq!(page.collection.as_deref(), Some("rows-parent"));
+        // A row of the parent's collection of its year, dated at once.
+        assert_eq!(parent.as_deref(), Some("rows-parent-2026"));
+        assert_eq!(page.collection.as_deref(), Some("rows-parent-2026"));
         assert_eq!(properties, Some(json!({ "Data": "2026-10-29" })));
         assert_eq!(
             markdown,

@@ -282,7 +282,7 @@ struct EarlierTurn {
 /// A question about past meetings, after the `earlier` turns of the
 /// conversation (the pages keep it): answered by the settings' language
 /// model from the meetings under the meetings' parent page, and nowhere
-/// else (none set is an error): their collection queried on its fields,
+/// else (none set is an error): their collections (one per year) queried on their fields,
 /// their text searched (client ask.rs). The pages match the sources to the
 /// kept meetings by page.
 #[tauri::command]

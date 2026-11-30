@@ -190,9 +190,11 @@ shows it, its id, or its path of titles from the top of your default
 workspace (`"Engineering/Meetings"`, in any case); without it the page
 goes at the top of your default workspace. A title that matches no page,
 or more than one, stops the meeting at its start and lists what it found.
-Under a parent the page is a row of the table of meetings the parent is
-or shows (logbook makes one, "Meetings", when it shows none): dated, and
-with `--report` its other fields filled from the report.
+Under a parent the page is a row of that year's table of meetings in it,
+"Logbook 2026", "Logbook 2027"… (logbook makes it at the year's first
+meeting, with the fields of the year before): dated, and with `--report`
+its other fields filled from the report. A parent that is itself a table
+holds every year.
 
 ### Left running
 

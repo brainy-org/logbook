@@ -248,10 +248,17 @@ itself (`LOGBOOK_LLM_URL` or `LOGBOOK_LLM_PROVIDER`, the app's settings).
 
 ## Fields
 
-A meeting written under a parent page is a row of the meetings'
-collection there: the one the page is or shows, or one logbook makes in
-it ("Meetings": Date, Time, Duration (min), Project, Topics, People,
-Summary) when it shows none (client meeting.rs, `new_page`). Its date is
+A meeting written under a parent page is a row of its year's collection
+there, "Logbook <year>" by the meeting's start (client meeting.rs,
+`Pages::meetings`). At a year's first meeting logbook makes it, inline in
+the page, with the fields of the newest collection there (their options
+too; a relation, a formula, a rollup or a button is not copied, and a
+date is added if there is none), or with its own ("Date, Time, Duration
+(min), Project, Topics, People, Summary") when there is none (client
+brainy.rs, `year_properties`). A parent that is a collection itself holds
+every year. A collection made before the years (any other title) keeps
+its meetings and is still read by Ask; renamed "Logbook <year>" it is
+that year's. Its date is
 set when the row is made; once the report is written, the report's
 model fills the collection's other fields from it
 (`crates/engine/src/fields.rs`, `fill_fields`, `POST /fields` on a

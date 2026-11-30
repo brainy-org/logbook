@@ -98,8 +98,8 @@ impl Row {
     }
 }
 
-/// The collection logbook makes for the meetings when the parent page
-/// shows none: what Ask filters and sorts by (client ask.rs).
+/// The collection logbook makes for a year's meetings when the parent page
+/// shows none to copy: what Ask filters and sorts by (client ask.rs).
 pub const MEETINGS: &[(&str, &str)] = &[
     ("Date", "date"),
     ("Time", "text"),
@@ -110,12 +110,94 @@ pub const MEETINGS: &[(&str, &str)] = &[
     ("Summary", "text"),
 ];
 
-/// A page as `list_pages` lists it.
-#[derive(Debug, Deserialize)]
-struct Listed {
-    page_id: String,
-    title: String,
-    url: String,
+/// Property types a year's collection copies from the one before: those
+/// `create_collection` makes from a name and options alone. A relation, a
+/// formula, a rollup or a button needs settings `query_collection` does
+/// not describe, and is left out.
+const COPIED: &[&str] = &[
+    "text",
+    "number",
+    "select",
+    "multi_select",
+    "status",
+    "date",
+    "checkbox",
+    "url",
+    "email",
+    "phone",
+    "person",
+    "created_time",
+    "last_edited_time",
+    "created_by",
+    "last_edited_by",
+];
+
+/// brainy's most options of one property in `create_collection`.
+const MAX_OPTIONS: usize = 100;
+
+/// A page as `list_pages` lists it: a page, or a collection
+/// (`collection`, `inline_collection`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Listed {
+    pub page_id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+}
+
+/// The title of a year's collection of meetings.
+pub fn year_title(year: i32) -> String {
+    format!("Logbook {year}")
+}
+
+/// The year a collection titled "Logbook <year>" holds (any case).
+pub fn year_of(title: &str) -> Option<i32> {
+    let (name, year) = title.trim().rsplit_once(' ')?;
+    if !name.trim().eq_ignore_ascii_case("logbook") || year.len() != 4 {
+        return None;
+    }
+    year.parse().ok()
+}
+
+/// The collections of `listed`, the newest year first, then the others
+/// (one made before there were years) in their order on the page.
+pub fn shelf(listed: Vec<Listed>) -> Vec<Listed> {
+    let mut shelf: Vec<Listed> = listed
+        .into_iter()
+        .filter(|l| l.kind == "collection" || l.kind == "inline_collection")
+        .collect();
+    shelf.sort_by_key(|l| std::cmp::Reverse(year_of(&l.title)));
+    shelf
+}
+
+/// The properties a new year's collection is made with: the `template`'s
+/// (the newest collection there, its options too) that can be copied,
+/// or `MEETINGS` without one; a date in any case, where the meeting's
+/// goes. The title property is made by brainy itself.
+pub fn year_properties(template: Option<&Collection>) -> Vec<Property> {
+    let fresh = |(name, kind): &(&str, &str)| Property {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        options: Vec::new(),
+    };
+    let Some(template) = template else {
+        return MEETINGS.iter().map(fresh).collect();
+    };
+    let mut copied: Vec<Property> = template
+        .properties
+        .iter()
+        .filter(|p| COPIED.contains(&p.kind.as_str()))
+        .map(|p| Property {
+            name: p.name.clone(),
+            kind: p.kind.clone(),
+            options: p.options.iter().take(MAX_OPTIONS).cloned().collect(),
+        })
+        .collect();
+    if !copied.iter().any(|p| p.kind == "date") {
+        copied.insert(0, fresh(&MEETINGS[0]));
+    }
+    copied
 }
 
 /// What `search` found: the pages, best first, and why it searched by
@@ -285,13 +367,43 @@ impl Brainy {
         }
     }
 
-    /// A collection of `properties` (name, type) shown in `parent`'s text;
-    /// its id.
+    /// The collections `parent` shows or holds, the newest year first
+    /// (`shelf`); none when it is a collection itself, or shows none.
+    pub async fn shelf(&self, parent: &str) -> Result<Vec<Listed>> {
+        let listed: Vec<Listed> = self
+            .send(
+                Method::GET,
+                &format!("/api/v1/pages?parent_id={parent}"),
+                &serde_json::Value::Null,
+            )
+            .await?;
+        Ok(shelf(listed))
+    }
+
+    /// Every collection of the meetings under `parent`, the newest year
+    /// first: those it shows or holds, or `parent` itself when it is one.
+    /// None when there is none yet.
+    pub async fn meeting_collections(&self, parent: &str) -> Result<Vec<Collection>> {
+        let shelf = self.shelf(parent).await?;
+        if shelf.is_empty() {
+            return Ok(self.collection_of(parent).await?.into_iter().collect());
+        }
+        let mut collections = Vec::new();
+        for listed in shelf {
+            if let Some(collection) = self.collection_of(&listed.page_id).await? {
+                collections.push(collection);
+            }
+        }
+        Ok(collections)
+    }
+
+    /// A collection of `properties` (name, type, options) shown in
+    /// `parent`'s text; its id.
     pub async fn create_collection(
         &self,
         parent: &str,
         title: &str,
-        properties: &[(&str, &str)],
+        properties: &[Property],
     ) -> Result<String> {
         #[derive(Deserialize)]
         struct Made {
@@ -299,7 +411,13 @@ impl Brainy {
         }
         let properties: Vec<_> = properties
             .iter()
-            .map(|(name, kind)| json!({ "name": name, "type": kind }))
+            .map(|p| {
+                let mut spec = json!({ "name": p.name, "type": p.kind });
+                if !p.options.is_empty() {
+                    spec["options"] = json!(p.options);
+                }
+                spec
+            })
             .collect();
         let body = json!({
             "title": title,
@@ -775,7 +893,77 @@ mod tests {
             page_id: format!("id{n}"),
             title: title.into(),
             url: format!("https://b/w/x/id{n}"),
+            kind: "page".into(),
         }
+    }
+
+    fn shown(title: &str, n: u8) -> Listed {
+        Listed {
+            kind: "inline_collection".into(),
+            ..listed(title, n)
+        }
+    }
+
+    #[test]
+    fn a_year_is_read_from_its_collection_title() {
+        assert_eq!(year_of(&year_title(2027)), Some(2027));
+        assert_eq!(year_of(" logbook 2026 "), Some(2026));
+        assert_eq!(year_of("Transcript"), None);
+        assert_eq!(year_of("Logbook"), None);
+        assert_eq!(year_of("Meetings 2026"), None);
+        assert_eq!(year_of("Logbook 26"), None);
+    }
+
+    #[test]
+    fn the_shelf_holds_collections_the_newest_year_first() {
+        let shelf = shelf(vec![
+            shown("Transcript", 1),
+            listed("Logbook 2025", 2),
+            shown("Logbook 2026", 3),
+            Listed {
+                kind: "collection".into(),
+                ..listed("Logbook 2027", 4)
+            },
+        ]);
+        let titles: Vec<&str> = shelf.iter().map(|l| l.title.as_str()).collect();
+        // A page titled like a year is no collection; one made before the
+        // years comes last.
+        assert_eq!(titles, ["Logbook 2027", "Logbook 2026", "Transcript"]);
+    }
+
+    #[test]
+    fn a_new_year_copies_the_fields_of_the_last() {
+        let property = |name: &str, kind: &str, options: &[&str]| Property {
+            name: name.into(),
+            kind: kind.into(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+        };
+        let last = Collection {
+            id: "c".into(),
+            properties: vec![
+                property("Name", "title", &[]),
+                property("Data", "date", &[]),
+                property("Progetto", "select", &["BCservice", "Arvel"]),
+                property("Clienti", "relation", &[]),
+            ],
+        };
+        assert_eq!(
+            year_properties(Some(&last)),
+            vec![
+                property("Data", "date", &[]),
+                property("Progetto", "select", &["BCservice", "Arvel"]),
+            ]
+        );
+        // Without a date, one is added: the meeting's goes there.
+        let undated = Collection {
+            id: "c".into(),
+            properties: vec![property("Progetto", "select", &[])],
+        };
+        let made = year_properties(Some(&undated));
+        assert_eq!(made[0], property("Date", "date", &[]));
+        assert_eq!(made[1], property("Progetto", "select", &[]));
+        // Nothing to copy: logbook's own.
+        assert_eq!(year_properties(None).len(), MEETINGS.len());
     }
 
     #[test]

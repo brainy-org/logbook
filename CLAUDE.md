@@ -137,9 +137,11 @@ scripts/app.sh dev                    # the app; `build` signs it (`cert` once p
   the meeting is finished, its header and the report (or the notes)
   under it (`meeting.rs`, `new_page`); the transcript stays on the
   client (`docs/decisions/2026-11-02-the-page-holds-the-report.md`).
-- **A meeting under a parent page is a row of a collection, with its
-  date and fields** (`new_page`, `fill_fields`): Ask finds meetings by a
-  query on them (client ask.rs). A meeting written as a page of its own
+- **A meeting under a parent page is a row of its year's collection
+  ("Logbook 2026"), with its date and fields** (`new_page`,
+  `fill_fields`): Ask finds meetings by one query run on every year's
+  collection, merged in its order (client ask.rs). A collection holds at
+  most 100 000 rows in brainy; one for every year never fills. A meeting written as a page of its own
   is found only by a search ranked by relevance, which among hundreds
   answers "the last meeting on X" with an older one
   (`docs/decisions/2026-11-30-questions-answered-by-logbook.md`).

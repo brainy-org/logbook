@@ -32,7 +32,7 @@ use logbook_engine::protocol::Field;
 use serde::Serialize;
 use tracing::{info, warn};
 
-use crate::brainy::{Brainy, Collection, Hit};
+use crate::brainy::{Brainy, Collection, Hit, Row, Rows};
 use crate::finishing::HttpStatus;
 
 /// Pages brainy's search is asked for.
@@ -192,21 +192,21 @@ fn refused(e: &anyhow::Error) -> bool {
 
 /// The pages brainy's search finds for `words` under `parent`: searched
 /// under it when it is a top-level page; else everywhere, and only the
-/// rows of `collection` kept.
+/// rows of `collections` kept.
 async fn search(
     brainy: &Brainy,
     parent: &str,
-    collection: Option<&Collection>,
+    collections: &[Collection],
     words: &str,
 ) -> Result<Vec<Hit>> {
     let words: String = words.chars().take(QUERY_CHARS).collect();
     match brainy.search(&words, Some(parent), FOUND).await {
         Ok(found) => Ok(found.results),
         Err(e) if refused(&e) => {
-            let Some(collection) = collection else {
+            if collections.is_empty() {
                 // Nothing to keep the search within: no search.
                 return Ok(Vec::new());
-            };
+            }
             let found = brainy.search(&words, None, 50).await?;
             Ok(found
                 .results
@@ -214,12 +214,91 @@ async fn search(
                 .filter(|h| {
                     h.row_of
                         .as_ref()
-                        .is_some_and(|r| r.collection_id == collection.id)
+                        .is_some_and(|r| collections.iter().any(|c| c.id == r.collection_id))
                 })
                 .collect())
         }
         Err(e) => Err(e),
     }
+}
+
+/// Two values of a row's property in the query's order: numbers as
+/// numbers, the rest (dates as `YYYY-MM-DD`) as text; a row without one
+/// after those with it, whichever the direction.
+fn by_value(
+    a: Option<&serde_json::Value>,
+    b: Option<&serde_json::Value>,
+    descending: bool,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn present(v: Option<&serde_json::Value>) -> Option<&serde_json::Value> {
+        v.filter(|v| !v.is_null() && v.as_str() != Some(""))
+    }
+    let (a, b) = match (present(a), present(b)) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(_), None) => return Ordering::Less,
+        (None, Some(_)) => return Ordering::Greater,
+        (None, None) => return Ordering::Equal,
+    };
+    let order = match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        _ => {
+            let text =
+                |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+            text(a).cmp(&text(b))
+        }
+    };
+    if descending { order.reverse() } else { order }
+}
+
+/// The rows of every year's collection as one query's: in its order
+/// (each year's are in order already, the newest year first), its limit
+/// kept; and how many match in all.
+fn merged<'a>(
+    query: &serde_json::Value,
+    found: Vec<(Rows, &'a Collection)>,
+) -> (usize, Vec<(Row, &'a Collection)>) {
+    let total = found.iter().map(|(r, _)| r.total_rows).sum();
+    let mut rows: Vec<(Row, &Collection)> = found
+        .into_iter()
+        .flat_map(|(r, c)| r.rows.into_iter().map(move |row| (row, c)))
+        .collect();
+    let sort: Vec<(String, bool)> = query["sort"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some((
+                s["property"].as_str()?.to_string(),
+                s["direction"] == "descending",
+            ))
+        })
+        .collect();
+    if !sort.is_empty() {
+        rows.sort_by(|(a, _), (b, _)| {
+            sort.iter()
+                .map(|(p, d)| by_value(a.properties.get(p), b.properties.get(p), *d))
+                .find(|o| o.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    if let Some(limit) = query["limit"].as_u64() {
+        rows.truncate(limit as usize);
+    }
+    (total, rows)
+}
+
+/// `query` run on every collection: none refused, or the error.
+async fn query_all<'a>(
+    brainy: &Brainy,
+    collections: &'a [Collection],
+    query: &serde_json::Value,
+) -> Result<Vec<(Rows, &'a Collection)>> {
+    let mut found = Vec::new();
+    for collection in collections {
+        found.push((brainy.query(&collection.id, query).await?, collection));
+    }
+    Ok(found)
 }
 
 /// `question`, asked after the `earlier` turns, answered by the model at
@@ -237,14 +316,16 @@ pub async fn ask(
     let today = chrono::Local::now()
         .format("%A %-d %B %Y (%Y-%m-%d)")
         .to_string();
-    let collection = brainy.collection_of(parent).await?;
+    // Each year's collection, the newest first: the plan is made on its
+    // fields, which the ones after it were copied from.
+    let collections = brainy.meeting_collections(parent).await?;
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut found = String::new();
     let mut looked = Vec::new();
     let mut used = None;
-    let words = match &collection {
-        Some(collection) => {
-            let fields = fields_of(collection);
+    let words = match collections.first() {
+        Some(newest) => {
+            let fields = fields_of(newest);
             let plan = {
                 let (options, today, fields) = (options.clone(), today.clone(), fields.clone());
                 let question = question.to_string();
@@ -273,30 +354,31 @@ pub async fn ask(
                 warn!("the question was not made a query: {e:#}");
                 answer::fallback(&fields, question)
             });
-            info!(query = %plan.query, search = ?plan.search, "the question as a query");
-            let (rows, query) = match brainy.query(&collection.id, &plan.query).await {
+            info!(query = %plan.query, search = ?plan.search, years = collections.len(), "the question as a query");
+            let (rows, query) = match query_all(brainy, &collections, &plan.query).await {
                 Ok(rows) => (rows, plan.query.clone()),
-                // A filter brainy does not take (an operator a field lacks):
-                // the latest meetings, and the search.
+                // A filter brainy does not take (an operator a field lacks,
+                // a field an older year lacks): the latest meetings, and the
+                // search.
                 Err(e) if refused(&e) => {
                     warn!("the query was refused: {e:#}");
                     let fallback = answer::fallback(&fields, question);
-                    let rows = brainy.query(&collection.id, &fallback.query).await?;
+                    let rows = query_all(brainy, &collections, &fallback.query).await?;
                     (rows, fallback.query)
                 }
                 Err(e) => return Err(e),
             };
-            looked.push(describe(&query, rows.total_rows, rows.rows.len()));
-            used = Some(query);
-            let date = collection.date().map(|d| d.name.clone());
+            let (total, rows) = merged(&query, rows);
+            looked.push(describe(&query, total, rows.len()));
             found = format!(
-                "{} meetings match the question's query on the meetings' fields ({}); the pages \
-                 are the first {} of them in its order",
-                rows.total_rows,
-                plan.query,
-                rows.rows.len()
+                "{total} meetings match the question's query on the meetings' fields ({}); the \
+                 pages are the first {} of them in its order",
+                query,
+                rows.len()
             );
-            for row in rows.rows {
+            used = Some(query);
+            for (row, collection) in rows {
+                let date = collection.date().map(|d| d.name.clone());
                 candidates.push(Candidate {
                     title: row.title(collection),
                     date: date
@@ -323,11 +405,11 @@ pub async fn ask(
         }
     };
     if let Some(words) = words {
-        let hits = search(brainy, parent, collection.as_ref(), &words).await?;
-        let room = if collection.is_some() {
-            ADDED
-        } else {
+        let hits = search(brainy, parent, &collections, &words).await?;
+        let room = if collections.is_empty() {
             FOUND as usize
+        } else {
+            ADDED
         };
         let mut added = 0;
         for hit in hits {
@@ -335,7 +417,7 @@ pub async fn ask(
                 break;
             }
             if hit.page_id == parent
-                || collection.as_ref().is_some_and(|c| c.id == hit.page_id)
+                || collections.iter().any(|c| c.id == hit.page_id)
                 || candidates.iter().any(|c| c.page_id == hit.page_id)
             {
                 continue;
@@ -537,6 +619,62 @@ async fn take_notes<P: Part>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rows(dates: &[&str]) -> Rows {
+        Rows {
+            total_rows: dates.len() + 10,
+            rows: dates
+                .iter()
+                .map(|d| Row {
+                    page_id: d.to_string(),
+                    url: String::new(),
+                    properties: serde_json::json!({ "Data": d })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_years_rows_are_one_query_s() {
+        let (newer, older) = (
+            Collection {
+                id: "2027".into(),
+                properties: Vec::new(),
+            },
+            Collection {
+                id: "2026".into(),
+                properties: Vec::new(),
+            },
+        );
+        let query = serde_json::json!({
+            "sort": [{"property": "Data", "direction": "descending"}],
+            "limit": 3,
+        });
+        let (total, merged) = merged(
+            &query,
+            vec![
+                (rows(&["2027-01-04", ""]), &newer),
+                (rows(&["2026-12-30", "2026-12-01"]), &older),
+            ],
+        );
+        assert_eq!(total, 24);
+        let order: Vec<(&str, &str)> = merged
+            .iter()
+            .map(|(r, c)| (r.page_id.as_str(), c.id.as_str()))
+            .collect();
+        // Undated last, whichever the direction; the limit kept.
+        assert_eq!(
+            order,
+            [
+                ("2027-01-04", "2027"),
+                ("2026-12-30", "2026"),
+                ("2026-12-01", "2026")
+            ]
+        );
+    }
 
     #[test]
     fn pages_are_grouped_in_order_within_the_limit() {
