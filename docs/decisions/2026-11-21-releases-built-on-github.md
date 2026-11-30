@@ -38,3 +38,12 @@ hand).
   are not given to workflows run for pull requests from forks, and this
   one runs only for tags.
 - **A tag with a release already** (made with `--local`) is left alone.
+
+## main is protected
+
+Since 2026-11-30 a ruleset on `main` (GitHub, "main", id 28406318) refuses
+force-pushes and deletion, and asks for a pull request with CI's `check`
+green. The organization's admins and the repository's admins bypass it:
+`scripts/release.sh` commits "Logbook X.Y.Z" on `main` and pushes it, which
+works only for them. Anyone else changes `main` through a pull request; a
+release is made by an admin.
