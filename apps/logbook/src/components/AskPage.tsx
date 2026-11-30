@@ -28,6 +28,13 @@ export interface AskTurn {
   error: string | null;
 }
 
+/** "25 Nov 2026", from a row's `YYYY-MM-DD` (local, not UTC midnight) or a meeting's start. */
+function shortDate(date: string): string {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const d = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(date);
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 /** Where the answer is, in words. */
 function progressText(p: AskProgress | null): string {
   switch (p?.step) {
@@ -74,7 +81,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
     if (!question || waiting) return;
     // The turns answered before it: the model reads them with the question.
     const earlier = turns.flatMap((t) =>
-      t.answer ? [{ question: t.question, answer: t.answer.markdown }] : [],
+      t.answer ? [{ question: t.question, answer: t.answer.markdown, query: t.answer.query }] : [],
     );
     setDraft('');
     setProgress(null);
@@ -158,13 +165,9 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                                 <span className="tabular-nums text-neutral-500">[{s.n}]</span>
                                 <Icon className="size-3.5 shrink-0 text-neutral-400" />
                                 <span className="truncate">{meeting?.title ?? s.title}</span>
-                                {meeting && (
+                                {(s.date ?? meeting?.started) && (
                                   <span className="shrink-0 text-neutral-500">
-                                    {new Date(meeting.started).toLocaleDateString(undefined, {
-                                      day: 'numeric',
-                                      month: 'short',
-                                      year: 'numeric',
-                                    })}
+                                    {shortDate(s.date ?? meeting!.started)}
                                   </span>
                                 )}
                               </button>
@@ -172,6 +175,11 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                           );
                         })}
                       </ul>
+                    )}
+                    {turn.answer.looked && (
+                      <p className="mt-2 px-1.5 text-xs text-neutral-500">
+                        Looked at {turn.answer.looked}
+                      </p>
                     )}
                   </>
                 )}

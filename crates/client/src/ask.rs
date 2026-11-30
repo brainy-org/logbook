@@ -60,12 +60,21 @@ pub struct Source {
     pub page_id: String,
     pub title: String,
     pub url: String,
+    /// The meeting's date, from the collection's date field: none for a
+    /// page the search found.
+    pub date: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Answer {
     pub markdown: String,
     pub sources: Vec<Source>,
+    /// What was looked at, for the person: "8 meetings where Progetto is
+    /// BCservice, newest first: 3 read". A wrong filter shows here.
+    pub looked: String,
+    /// The query it was answered from, sent back with the next question
+    /// (`Turn::query`): a follow-up keeps it.
+    pub query: Option<serde_json::Value>,
 }
 
 /// A page to read for the question.
@@ -73,6 +82,50 @@ struct Candidate {
     page_id: String,
     title: String,
     url: String,
+    date: Option<String>,
+}
+
+/// A query in words: "8 meetings where Progetto is BCservice, by Data,
+/// newest first: 3 read".
+fn describe(query: &serde_json::Value, total: usize, read: usize) -> String {
+    let text = |v: &serde_json::Value, key: &str| {
+        v.get(key)
+            .map(|x| x.as_str().map_or_else(|| x.to_string(), String::from))
+            .unwrap_or_default()
+    };
+    let filters: Vec<String> = query["filters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let value = text(f, "value");
+            let operator = text(f, "operator").replace('_', " ");
+            format!("{} {operator} {value}", text(f, "property"))
+                .trim()
+                .to_string()
+        })
+        .collect();
+    let joint = if query["match"] == "any" {
+        " or "
+    } else {
+        " and "
+    };
+    let meetings = if total == 1 { "meeting" } else { "meetings" };
+    let mut out = if filters.is_empty() {
+        format!("{total} {meetings}")
+    } else {
+        format!("{total} {meetings} where {}", filters.join(joint))
+    };
+    if let Some(sort) = query["sort"].as_array().and_then(|s| s.first()) {
+        let order = if sort["direction"] == "ascending" {
+            "oldest first"
+        } else {
+            "newest first"
+        };
+        out.push_str(&format!(", by {}, {order}", text(sort, "property")));
+    }
+    out.push_str(&format!(": {read} read"));
+    out
 }
 
 /// Where an answer is, for a page that shows it: it may take minutes.
@@ -187,6 +240,8 @@ pub async fn ask(
     let collection = brainy.collection_of(parent).await?;
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut found = String::new();
+    let mut looked = Vec::new();
+    let mut used = None;
     let words = match &collection {
         Some(collection) => {
             let fields = fields_of(collection);
@@ -198,6 +253,7 @@ pub async fn ask(
                     .map(|t| Turn {
                         question: t.question.clone(),
                         answer: String::new(),
+                        query: t.query.clone(),
                     })
                     .into_iter()
                     .collect();
@@ -218,17 +274,21 @@ pub async fn ask(
                 answer::fallback(&fields, question)
             });
             info!(query = %plan.query, search = ?plan.search, "the question as a query");
-            let rows = match brainy.query(&collection.id, &plan.query).await {
-                Ok(rows) => rows,
+            let (rows, query) = match brainy.query(&collection.id, &plan.query).await {
+                Ok(rows) => (rows, plan.query.clone()),
                 // A filter brainy does not take (an operator a field lacks):
                 // the latest meetings, and the search.
                 Err(e) if refused(&e) => {
                     warn!("the query was refused: {e:#}");
                     let fallback = answer::fallback(&fields, question);
-                    brainy.query(&collection.id, &fallback.query).await?
+                    let rows = brainy.query(&collection.id, &fallback.query).await?;
+                    (rows, fallback.query)
                 }
                 Err(e) => return Err(e),
             };
+            looked.push(describe(&query, rows.total_rows, rows.rows.len()));
+            used = Some(query);
+            let date = collection.date().map(|d| d.name.clone());
             found = format!(
                 "{} meetings match the question's query on the meetings' fields ({}); the pages \
                  are the first {} of them in its order",
@@ -239,6 +299,12 @@ pub async fn ask(
             for row in rows.rows {
                 candidates.push(Candidate {
                     title: row.title(collection),
+                    date: date
+                        .as_ref()
+                        .and_then(|d| row.properties.get(d))
+                        .and_then(|v| v.as_str())
+                        .filter(|d| !d.is_empty())
+                        .map(String::from),
                     page_id: row.page_id,
                     url: row.url,
                 });
@@ -278,10 +344,14 @@ pub async fn ask(
                 page_id: hit.page_id,
                 title: hit.title,
                 url: hit.url,
+                date: None,
             });
             added += 1;
         }
         if added > 0 {
+            looked.push(format!(
+                "{added} found by searching \u{201c}{words}\u{201d}"
+            ));
             if !found.is_empty() {
                 found.push_str("; ");
             }
@@ -328,6 +398,7 @@ pub async fn ask(
             page_id: candidate.page_id,
             title: candidate.title,
             url: candidate.url,
+            date: candidate.date,
         });
     }
     let lengths: Vec<usize> = passages
@@ -404,6 +475,8 @@ pub async fn ask(
     Ok(Answer {
         markdown,
         sources: cited,
+        looked: looked.join("; "),
+        query: used,
     })
 }
 
@@ -473,6 +546,22 @@ mod tests {
         );
         assert_eq!(groups(&[10, 20], 100), vec![0..2]);
         assert!(groups(&[], 100).is_empty());
+    }
+
+    #[test]
+    fn a_query_is_described_in_words() {
+        let query = serde_json::json!({
+            "filters": [{"property": "Progetto", "operator": "is", "value": "BCservice"}],
+            "match": "all",
+            "sort": [{"property": "Data", "direction": "descending"}],
+            "limit": 3,
+        });
+        assert_eq!(
+            describe(&query, 8, 3),
+            "8 meetings where Progetto is BCservice, by Data, newest first: 3 read"
+        );
+        let all = serde_json::json!({"filters": [], "sort": []});
+        assert_eq!(describe(&all, 1, 1), "1 meeting: 1 read");
     }
 
     #[test]

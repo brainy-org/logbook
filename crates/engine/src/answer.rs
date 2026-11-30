@@ -52,8 +52,10 @@ meeting's subject may be only in a field (Progetto, Project, Tipo) or in its tex
 title. For the last or the next meeting on a subject, look at every page on that subject and \
 compare their dates before answering.
 - A page marked cut=\"yes\" is only its beginning.
-- When the pages are only some of the meetings that match (how they were found says so), \
-say that the answer covers those.
+- Never say how many pages or meetings you were given or how they were found: the person \
+sees it under the answer. Only when the question asks about all of something (every \
+decision, everything on a subject) and the pages are only some of the meetings that match, \
+say in a few words that the answer covers those.
 - You see only these pages and cannot search: never say you checked, searched or looked \
 again. Asked to look better, answer from these pages, found again for the new question, \
 and say what they show.
@@ -79,6 +81,11 @@ is_not; multi_select: contains; date: on_or_after, on_or_before, after, before, 
 \"YYYY-MM-DD\"); checkbox: is (true or false); any field: is_empty, is_not_empty (no value).
 
 Rules:
+- Filter only on what the question asks to tell apart. Words that just mean a meeting (call, \
+meeting, riunione, incontro, sessione, chiamata) are not a filter, even when a field has a \
+matching option (\"Call\"): \"the last call with X\" is the last meeting with X. Filter on a \
+meeting's type only when the question opposes types (\"only the dailies\", \"the 1:1s\"). \
+Every filter that is not the question's subject, period or people drops meetings unseen.
 - A subject that is one of a select's or multi-select's options: filter on that field with the \
 option written exactly as listed (\"bcservice\" asked, \"BCservice\" listed: \"BCservice\").
 - The last, latest, next or most recent meeting on something, or what is left to do: sort by \
@@ -131,6 +138,12 @@ pub fn plan(
             "\nThe question before it: <question>{}</question>\n",
             last.question.trim()
         ));
+        if let Some(query) = &last.query {
+            user.push_str(&format!(
+                "Its query, to keep (filters, order) unless this question changes the subject, \
+                 the period or the people: {query}\n"
+            ));
+        }
     }
     user.push_str(&format!(
         "\nQuestion:\n<question>{}</question>",
@@ -302,6 +315,9 @@ pub struct Passage {
 pub struct Turn {
     pub question: String,
     pub answer: String,
+    /// The query it was answered from (`Plan::query`), when it had one:
+    /// a follow-up keeps it unless it changes the subject.
+    pub query: Option<Value>,
 }
 
 /// The answer's Markdown, from the model at `options`, to `question`
@@ -324,7 +340,10 @@ pub fn write(
     }
     let mut user = format!("Today is {today}.\n\n");
     if !found.is_empty() {
-        user.push_str(&format!("How the pages were found: {found}\n\n"));
+        user.push_str(&format!(
+            "How the pages were found (the person sees it under the answer: do not repeat \
+             it): {found}\n\n"
+        ));
     }
     push_material(&mut user, &material);
     let skip = earlier.len().saturating_sub(EARLIER_TURNS);

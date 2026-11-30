@@ -45,6 +45,8 @@ export interface AnswerSource {
   page_id: string;
   title: string;
   url: string;
+  /** The meeting's date (`YYYY-MM-DD`), from its row; none for a page the search found. */
+  date: string | null;
 }
 
 /** Where an answer is (client ask.rs, `Progress`): one over many meetings takes minutes. */
@@ -59,6 +61,10 @@ export interface MeetingsAnswer {
   markdown: string;
   /** The pages it cites, by their number. */
   sources: AnswerSource[];
+  /** What was looked at: "8 meetings where Progetto is BCservice, by Data, newest first: 3 read". */
+  looked: string;
+  /** The query it was answered from, sent back with the next question. */
+  query: unknown;
 }
 
 export interface Devices {
@@ -289,8 +295,10 @@ export const api = {
    * settings' language model answers from the pages brainy finds for it under the
    * meetings' page (and nowhere else).
    */
-  askMeetings: (question: string, earlier: { question: string; answer: string }[]) =>
-    invoke<MeetingsAnswer>('ask_meetings', { question, earlier }),
+  askMeetings: (
+    question: string,
+    earlier: { question: string; answer: string; query: unknown }[],
+  ) => invoke<MeetingsAnswer>('ask_meetings', { question, earlier }),
   /** A new title, here and on the brainy page; empty: "Meeting <start>". */
   renameMeeting: (id: string, title: string) =>
     invoke<MeetingView>('rename_meeting', { id, title }),

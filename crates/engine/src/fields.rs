@@ -43,6 +43,8 @@ Rules:
 - Only what the report and the facts say: never invent a project, a name or a number.
 - A project or client field: the project or client the meeting is about, as the options \
 name it (\"BCservice\" for a meeting about BCservice).
+- A type or kind field (Tipo, Type): the kind of meeting (a call, a daily, a 1:1, a \
+workshop…), never its project or client, even when an option of the field is one.
 - No preamble, no comment, no code fence: the JSON object alone.";
 
 /// The values the model at `options` gives the fields of `request`, by

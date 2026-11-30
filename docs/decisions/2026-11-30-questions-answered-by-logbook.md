@@ -78,8 +78,23 @@ REST for everything else.
 - **Answer.** Told how the pages were chosen ("8 meetings match; the first
   5 by date"), so it says when it covers only some. It may not claim to
   have searched.
+- **Filters only on what the question tells apart.** "The last call with
+  BCservice" was planned as `Tipo is Call` and `Progetto is BCservice`:
+  the meetings of 19 and 17 November had `Tipo` "BCservice", were dropped
+  unseen, and the answer named 12 and 9 November as the ones before. Words
+  that just mean a meeting (call, riunione, incontro…) are no filter; a
+  type is filtered on only when the question opposes types ("only the
+  dailies"). The person sees the query under the answer ("8 meetings
+  where Progetto is BCservice, by Data, newest first: 3 read"), so a wrong
+  filter shows; the answer itself does not repeat it.
 - **Follow-ups.** The conversation is the page's, the latest six turns
-  sent with each question. Not saved.
+  sent with each question, each with the query it was answered from: the
+  next plan keeps it unless the question changes the subject, the period
+  or the people. Without it a follow-up was planned anew and contradicted
+  the answer before. Not saved.
+- **A type field is the kind of meeting.** The fields' model copied a
+  collection's habit of putting the project in `Tipo`; it is told a type
+  is the kind of meeting, never the project.
 
 ## Cost
 

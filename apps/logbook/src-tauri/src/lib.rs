@@ -274,6 +274,9 @@ async fn check_brainy(app: State<'_, App>) -> Answer<()> {
 struct EarlierTurn {
     question: String,
     answer: String,
+    /// The query it was answered from: a follow-up keeps it.
+    #[serde(default)]
+    query: Option<serde_json::Value>,
 }
 
 /// A question about past meetings, after the `earlier` turns of the
@@ -323,6 +326,7 @@ async fn ask_meetings(
         .map(|t| answer::Turn {
             question: t.question,
             answer: t.answer,
+            query: t.query,
         })
         .collect();
     // Where the answer is, to the page: one over many meetings takes minutes.
