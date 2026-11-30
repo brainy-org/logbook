@@ -63,8 +63,18 @@ REST for everything else.
 - **Search.** Under the meetings page when it is a top-level page (brainy
   scopes a search only to those), else everywhere with only the
   collection's rows kept; at most eight pages after the rows.
-- **Pages.** Read together; 80 000 characters in all, shared fairly: short
-  rows whole, long reports cut to what is left and marked so.
+- **Pages.** Read eight at a time, each cut at 30 000 characters (and
+  marked so). Up to 80 000 characters in all (some 20 000 tokens, within
+  small models' context) are answered from in one request.
+- **Many meetings.** A question over many ("every decision of November,
+  by project") reads up to 200 rows. Past 80 000 characters they are read
+  in consecutive groups of that size: the model takes notes of each group
+  for the question, citing the pages by their numbers, three requests at
+  once; notes still too long are taken again the same way; the answer is
+  written from the notes and keeps their citations. Measured: 46 meetings
+  of November, 4 groups, 60 s with Claude Code (sonnet); the last meeting
+  on a subject, 3 rows, 10 s. The page shows where the answer is
+  (`ask-progress`: reading, notes part k of n, writing).
 - **Answer.** Told how the pages were chosen ("8 meetings match; the first
   5 by date"), so it says when it covers only some. It may not claim to
   have searched.
@@ -74,15 +84,16 @@ REST for everything else.
 ## Cost
 
 Per question: two requests to the model (the plan, the answer), one
-query, one search, up to some forty page reads (brainy allows 600
-requests a minute per user). Per meeting written: one more request to the
-model, for its fields. Nothing grows with the number of meetings.
+query, one search, one page read per meeting the question needs (up to
+200; brainy allows 600 requests a minute per user), and for more than
+some 80 000 characters of them one request per group of notes (200
+reports of 5 000 characters: 13 groups, five rounds of three). Per
+meeting written: one more request to the model, for its fields. The cost
+follows the meetings a question needs, never all of them; past 200 the
+answer says it covers those.
 
 ## Not yet
 
-- A question over many meetings ("every decision on X this year") reads
-  thirty at most and says so; reading them in groups and merging the
-  answers is the next step.
 - Decisions and actions as rows of their own (linked to the meeting)
   would make "what is left to do on X" a query on open actions.
 - Meetings written as pages of their own before this (or rows whose

@@ -9,7 +9,11 @@
 //!   relevance does not know which is the latest.
 //! - `write`: the answer, from the pages the query and the search found,
 //!   numbered: it cites them by number, so the person can open what it
-//!   comes from.
+//!   comes from. Pages too many for one request (a question over a year
+//!   of meetings) are read in groups first (`notes`): the model takes
+//!   down, from each group, what bears on the question, citing the pages,
+//!   and the answer is written from the notes; notes still too long are
+//!   taken again the same way, as a long meeting's report is.
 
 use anyhow::{Result, bail};
 use serde::Deserialize;
@@ -19,8 +23,10 @@ use crate::llm::{self, Options};
 use crate::protocol::Field;
 use crate::report::clean;
 
-/// The most rows a query reads.
-pub const MAX_ROWS: u32 = 30;
+/// The most rows a query reads: a question over a year of meetings on a
+/// subject is a few hundred at most; past this the answer says it covers
+/// only these.
+pub const MAX_ROWS: u32 = 200;
 /// The rows read when the plan says none.
 const ROWS: u32 = 10;
 
@@ -40,7 +46,7 @@ of the pages.
 - Use only what the pages say: never invent names, dates, numbers, decisions or tasks. When \
 the pages do not answer the question, say so in one sentence, and say what they do say that \
 comes close, if anything.
-- The pages come in the order a search ranked them, not by date. A meeting's date is in its \
+- Do not trust the pages' order to be by date. A meeting's date is in its \
 title, in a date field (Data, Date) or in its first line (\"Recorded 2026-11-25 10:00\"). A \
 meeting's subject may be only in a field (Progetto, Project, Tipo) or in its text, not in its \
 title. For the last or the next meeting on a subject, look at every page on that subject and \
@@ -66,7 +72,7 @@ for. Answer with one JSON object only:
 
 {\"filters\": [{\"property\": \"<field>\", \"operator\": \"<operator>\", \"value\": <value>}], \
 \"match\": \"all\" or \"any\", \"sort\": [{\"property\": \"<field>\", \"direction\": \
-\"ascending\" or \"descending\"}], \"limit\": <rows to read, 1 to 30>, \"search\": \"<words>\" or null}
+\"ascending\" or \"descending\"}], \"limit\": <rows to read, 1 to 200>, \"search\": \"<words>\" or null}
 
 Operators: text: contains, does_not_contain, is; number: eq, gt, lt, gte, lte; select: is, \
 is_not; multi_select: contains; date: on_or_after, on_or_before, after, before, is (a value \
@@ -79,8 +85,9 @@ option written exactly as listed (\"bcservice\" asked, \"BCservice\" listed: \"B
 the date field, descending, and read 3 to 5 rows.
 - A period (\"in October\", \"last week\", \"since the 10th\"): filters on the date field, \
 from today's date.
-- Everything about a subject over a period (\"all the decisions on X this year\"): read up to \
-30 rows, sorted by date.
+- Everything about a subject over a period (\"all the decisions on X this year\", \"how did X \
+go\"): every row that matches, up to 200, sorted by date. Each row read costs time: read no \
+more than the question needs.
 - `match` applies to every filter. Never put two alternative subjects with \"all\".
 - `search`: the subject's own words (names, terms), never the whole question: it finds \
 meetings whose fields do not name the subject. Null when the filters find them for sure.
@@ -200,6 +207,87 @@ pub fn fallback(fields: &[Field], question: &str) -> Plan {
     }
 }
 
+const NOTES_INSTRUCTIONS: &str = "\
+You read part of the person's past meetings for a question about them, for whoever writes the \
+answer from the notes of every part. Take down everything in these pages that bears on the \
+question, and nothing else.
+
+Rules:
+- Bullets, in the language of the question, each with the meeting's date and the page's \
+number in square brackets, [12], exactly as the pages are numbered.
+- Keep names, dates, numbers, decisions, tasks with who owns them and when they are due, and \
+questions left open, exactly.
+- Only what the pages say: never invent anything.
+- A page that bears on nothing: leave it out. No page bears on the question: answer \"Nothing.\"
+- At most about 800 words. No preamble, no closing remark.";
+
+/// What the answer is written from: the pages, or the notes taken of them
+/// in groups (`notes`), which cite the pages by their numbers.
+pub enum Material<'a> {
+    Pages(&'a [Passage]),
+    Notes(&'a [String]),
+}
+
+/// Notes of `passages` (one group of the pages, keeping their numbers)
+/// that bear on `question`, from the model at `options`; empty when none
+/// does. Blocks: run it off the async threads.
+pub fn notes(
+    agent: &llm::Agent,
+    options: &Options,
+    today: &str,
+    question: &str,
+    material: Material<'_>,
+) -> Result<String> {
+    let mut user = format!("Today is {today}.\n\n");
+    push_material(&mut user, &material);
+    user.push_str(&format!(
+        "Question:\n<question>{}</question>",
+        question.trim()
+    ));
+    let taken = clean(&llm::ask(agent, options, NOTES_INSTRUCTIONS, user)?);
+    let none = taken
+        .trim_end_matches('.')
+        .trim()
+        .eq_ignore_ascii_case("nothing");
+    Ok(if none { String::new() } else { taken })
+}
+
+/// The pages, or the notes, as the model reads them.
+fn push_material(user: &mut String, material: &Material<'_>) {
+    match material {
+        Material::Pages(passages) => {
+            if passages.is_empty() {
+                user.push_str("No page was found for this question.\n\n");
+            }
+            for p in *passages {
+                user.push_str(&format!(
+                    "<page n=\"{}\" title=\"{}\" cut=\"{}\">\n{}\n</page>\n\n",
+                    p.n,
+                    p.title.replace('"', "'"),
+                    if p.cut { "yes" } else { "no" },
+                    p.text.trim()
+                ));
+            }
+        }
+        Material::Notes(notes) => {
+            user.push_str(
+                "The pages were too many to give whole: these are notes taken from them in \
+                 groups, citing the pages by number. Cite those numbers as the notes do.\n\n",
+            );
+            if notes.is_empty() {
+                user.push_str("No page bore on the question.\n\n");
+            }
+            for (i, n) in notes.iter().enumerate() {
+                user.push_str(&format!(
+                    "<notes part=\"{}\">\n{}\n</notes>\n\n",
+                    i + 1,
+                    n.trim()
+                ));
+            }
+        }
+    }
+}
+
 /// A page found for the question, as the model reads it.
 pub struct Passage {
     /// Its number, from 1: the answer cites it as `[n]`.
@@ -218,7 +306,7 @@ pub struct Turn {
 
 /// The answer's Markdown, from the model at `options`, to `question`
 /// asked on `today` after the `earlier` turns (the latest
-/// `EARLIER_TURNS`), from `passages`; `found` says how they were chosen
+/// `EARLIER_TURNS`), from `material`; `found` says how they were chosen
 /// ("12 meetings match; the latest 5"). Blocks: run it off the async
 /// threads.
 pub fn write(
@@ -228,7 +316,7 @@ pub fn write(
     earlier: &[Turn],
     question: &str,
     found: &str,
-    passages: &[Passage],
+    material: Material<'_>,
 ) -> Result<String> {
     let question = question.trim();
     if question.is_empty() {
@@ -238,18 +326,7 @@ pub fn write(
     if !found.is_empty() {
         user.push_str(&format!("How the pages were found: {found}\n\n"));
     }
-    if passages.is_empty() {
-        user.push_str("No page was found for this question.\n\n");
-    }
-    for p in passages {
-        user.push_str(&format!(
-            "<page n=\"{}\" title=\"{}\" cut=\"{}\">\n{}\n</page>\n\n",
-            p.n,
-            p.title.replace('"', "'"),
-            if p.cut { "yes" } else { "no" },
-            p.text.trim()
-        ));
-    }
+    push_material(&mut user, &material);
     let skip = earlier.len().saturating_sub(EARLIER_TURNS);
     let earlier = &earlier[skip..];
     if !earlier.is_empty() {
@@ -303,7 +380,7 @@ mod tests {
                 "filters": [{"property": "Progetto", "operator": "is", "value": "BCservice"}],
                 "match": "all",
                 "sort": [{"property": "Data", "direction": "descending"}],
-                "limit": 30,
+                "limit": 200,
             })
         );
         assert_eq!(plan.search, None);

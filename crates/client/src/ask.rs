@@ -12,14 +12,21 @@
 //!    adds the meetings whose fields do not name the subject: a few, after
 //!    the rows.
 //! 4. The pages are read and the model answers from them, told how they
-//!    were chosen ("12 meetings match; the latest 5").
+//!    were chosen ("12 meetings match; the latest 5"). Too many for one
+//!    request (a question over a year of meetings), they are read in
+//!    groups first: the model takes notes of each group for the question,
+//!    citing the pages, and answers from the notes (`answer::notes`).
+//!    The time it takes grows with the meetings the question needs, never
+//!    with all of them.
 //!
 //! The conversation is the caller's: it sends the earlier turns with each
 //! question. Why: docs/decisions/2026-11-30-questions-answered-by-logbook.md.
 
-use anyhow::Result;
-use futures_util::future::join_all;
-use logbook_engine::answer::{self, Passage, Plan, Turn};
+use std::sync::Arc;
+
+use anyhow::{Result, bail};
+use futures_util::StreamExt;
+use logbook_engine::answer::{self, Material, Passage, Plan, Turn};
 use logbook_engine::llm;
 use logbook_engine::protocol::Field;
 use serde::Serialize;
@@ -32,10 +39,17 @@ use crate::finishing::HttpStatus;
 const FOUND: u32 = 20;
 /// Pages the search adds after the query's rows.
 const ADDED: usize = 8;
-/// The text of all the pages together: some 20 000 tokens, within the
-/// context of small models. Shared fairly (`shares`): short pages whole,
-/// the long ones cut to what is left.
-const ALL_CHARS: usize = 80_000;
+/// The text read in one request to the model, pages or notes: some 20 000
+/// tokens, within the context of small models. More is read in groups.
+const ONE_REQUEST: usize = 80_000;
+/// The longest page given to the model: a report of hours is some
+/// 10 000 characters; a longer page is cut, and marked so.
+const PAGE_CHARS: usize = 30_000;
+/// Pages read from brainy at once.
+const READ_AT_ONCE: usize = 8;
+/// Requests to the model at once, for the notes of the groups: a CLI is a
+/// process each, an API has a rate.
+const NOTES_AT_ONCE: usize = 3;
 /// brainy's longest query.
 const QUERY_CHARS: usize = 500;
 
@@ -61,18 +75,35 @@ struct Candidate {
     url: String,
 }
 
-/// How many characters of each text fit in `budget`, in the texts' order:
-/// as many as possible taken whole, the longest cut to equal shares of
-/// what is left.
-fn shares(lengths: &[usize], budget: usize) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..lengths.len()).collect();
-    order.sort_by_key(|&i| lengths[i]);
-    let mut out = vec![0; lengths.len()];
-    let mut left = budget;
-    for (k, &i) in order.iter().enumerate() {
-        let share = left / (order.len() - k);
-        out[i] = lengths[i].min(share);
-        left -= out[i];
+/// Where an answer is, for a page that shows it: it may take minutes.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "step", rename_all = "camelCase")]
+pub enum Progress {
+    /// The question made a query.
+    Planning,
+    /// The meetings found, read from brainy.
+    Reading { done: usize, total: usize },
+    /// Too many for one request: notes taken of them in groups.
+    Notes { done: usize, total: usize },
+    /// The answer being written.
+    Answering,
+}
+
+/// `items` (their lengths in characters) in consecutive groups of at most
+/// `max` characters each; one longer than `max` alone.
+fn groups(lengths: &[usize], max: usize) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (i, &n) in lengths.iter().enumerate() {
+        if i > start && size + n > max {
+            out.push(start..i);
+            start = i;
+            size = 0;
+        }
+        size += n;
+    }
+    if start < lengths.len() {
+        out.push(start..lengths.len());
     }
     out
 }
@@ -147,7 +178,9 @@ pub async fn ask(
     options: llm::Options,
     earlier: Vec<Turn>,
     question: &str,
+    progress: &(dyn Fn(Progress) + Sync),
 ) -> Result<Answer> {
+    progress(Progress::Planning);
     let today = chrono::Local::now()
         .format("%A %-d %B %Y (%Y-%m-%d)")
         .to_string();
@@ -257,26 +290,38 @@ pub async fn ask(
             ));
         }
     }
-    // Read together: one round trip, not thirty.
-    let read = join_all(candidates.iter().map(|c| brainy.fetch_page(&c.page_id))).await;
+    // Read a few at a time, in order: brainy's limit is per person.
+    let total = candidates.len();
+    let ids: Vec<String> = candidates.iter().map(|c| c.page_id.clone()).collect();
+    progress(Progress::Reading { done: 0, total });
+    let mut read = futures_util::stream::iter(
+        ids.into_iter()
+            .map(|id| async move { brainy.fetch_page(&id).await }),
+    )
+    .buffered(READ_AT_ONCE);
     let mut pages = Vec::new();
-    for (candidate, page) in candidates.into_iter().zip(read) {
+    let mut done = 0;
+    let mut candidates = candidates.into_iter();
+    while let Some(page) = read.next().await {
+        let candidate = candidates.next().expect("one page per candidate");
+        done += 1;
+        progress(Progress::Reading { done, total });
         match page {
             Ok(text) => pages.push((candidate, without_header(&text).to_string())),
             Err(e) => warn!("brainy page {} not read: {e:#}", candidate.page_id),
         }
     }
-    let lengths: Vec<usize> = pages.iter().map(|(_, t)| t.chars().count()).collect();
-    let fit = shares(&lengths, ALL_CHARS);
+    drop(read);
     let mut passages = Vec::new();
     let mut sources = Vec::new();
-    for ((candidate, text), (keep, length)) in pages.into_iter().zip(fit.into_iter().zip(lengths)) {
+    for (candidate, text) in pages {
         let n = sources.len() + 1;
+        let cut = text.chars().count() > PAGE_CHARS;
         passages.push(Passage {
             n,
             title: candidate.title.clone(),
-            text: text.chars().take(keep).collect(),
-            cut: keep < length,
+            text: text.chars().take(PAGE_CHARS).collect(),
+            cut,
         });
         sources.push(Source {
             n,
@@ -285,19 +330,72 @@ pub async fn ask(
             url: candidate.url,
         });
     }
+    let lengths: Vec<usize> = passages
+        .iter()
+        .map(|p| p.text.chars().count() + 80)
+        .collect();
+    let options = Arc::new(options);
+    let today = Arc::new(today);
     let question = question.to_string();
-    let markdown = tokio::task::spawn_blocking(move || {
-        answer::write(
-            &llm::agent(&options),
-            &options,
-            &today,
-            &earlier,
-            &question,
-            &found,
-            &passages,
-        )
-    })
-    .await??;
+    let markdown = if lengths.iter().sum::<usize>() <= ONE_REQUEST {
+        progress(Progress::Answering);
+        let options = options.clone();
+        tokio::task::spawn_blocking(move || {
+            answer::write(
+                &llm::agent(&options),
+                &options,
+                &today,
+                &earlier,
+                &question,
+                &found,
+                Material::Pages(&passages),
+            )
+        })
+        .await??
+    } else {
+        // Notes of the pages in groups, then of the notes while they are
+        // still too long for one request.
+        let parts: Vec<Vec<Passage>> = {
+            let mut passages = passages.into_iter();
+            groups(&lengths, ONE_REQUEST)
+                .into_iter()
+                .map(|r| passages.by_ref().take(r.len()).collect())
+                .collect()
+        };
+        found.push_str(&format!(
+            "; they were too many for one request: read in {} groups, the answer is written \
+             from the notes taken of each",
+            parts.len()
+        ));
+        let mut notes = take_notes(&options, &today, &question, parts, progress).await?;
+        while notes.iter().map(String::len).sum::<usize>() > ONE_REQUEST {
+            let before: usize = notes.iter().map(String::len).sum();
+            let lengths: Vec<usize> = notes.iter().map(|n| n.chars().count()).collect();
+            let mut all = notes.into_iter();
+            let parts: Vec<Vec<String>> = groups(&lengths, ONE_REQUEST)
+                .into_iter()
+                .map(|r| all.by_ref().take(r.len()).collect())
+                .collect();
+            notes = take_notes(&options, &today, &question, parts, progress).await?;
+            if notes.iter().map(String::len).sum::<usize>() >= before {
+                bail!("the notes of the meetings are no shorter than what they were taken from");
+            }
+        }
+        progress(Progress::Answering);
+        let options = options.clone();
+        tokio::task::spawn_blocking(move || {
+            answer::write(
+                &llm::agent(&options),
+                &options,
+                &today,
+                &earlier,
+                &question,
+                &found,
+                Material::Notes(&notes),
+            )
+        })
+        .await??
+    };
     // Only the pages it cites: the others were read and not used.
     let cited: Vec<Source> = sources
         .into_iter()
@@ -309,18 +407,72 @@ pub async fn ask(
     })
 }
 
+/// A group to take notes of: pages, or notes of pages.
+trait Part: Send + 'static {
+    fn material(&self) -> Material<'_>;
+}
+
+impl Part for Vec<Passage> {
+    fn material(&self) -> Material<'_> {
+        Material::Pages(self)
+    }
+}
+
+impl Part for Vec<String> {
+    fn material(&self) -> Material<'_> {
+        Material::Notes(self)
+    }
+}
+
+/// The notes of each part for `question`, in the parts' order, a few
+/// requests at once; parts that bear on nothing give none.
+async fn take_notes<P: Part>(
+    options: &Arc<llm::Options>,
+    today: &Arc<String>,
+    question: &str,
+    parts: Vec<P>,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Result<Vec<String>> {
+    let total = parts.len();
+    progress(Progress::Notes { done: 0, total });
+    let mut taken = futures_util::stream::iter(parts.into_iter().map(|part| {
+        let (options, today, question) = (options.clone(), today.clone(), question.to_string());
+        tokio::task::spawn_blocking(move || {
+            answer::notes(
+                &llm::agent(&options),
+                &options,
+                &today,
+                &question,
+                part.material(),
+            )
+        })
+    }))
+    .buffered(NOTES_AT_ONCE);
+    let mut notes = Vec::new();
+    let mut done = 0;
+    while let Some(note) = taken.next().await {
+        done += 1;
+        progress(Progress::Notes { done, total });
+        let note = note??;
+        if !note.is_empty() {
+            notes.push(note);
+        }
+    }
+    Ok(notes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn short_pages_whole_long_ones_share_the_rest() {
+    fn pages_are_grouped_in_order_within_the_limit() {
         assert_eq!(
-            shares(&[100, 50_000, 2_000, 50_000], 10_000),
-            vec![100, 3_950, 2_000, 3_950]
+            groups(&[40, 30, 50, 10, 200, 5], 100),
+            vec![0..2, 2..4, 4..5, 5..6]
         );
-        assert_eq!(shares(&[10, 20], 1_000), vec![10, 20]);
-        assert_eq!(shares(&[], 1_000), Vec::<usize>::new());
+        assert_eq!(groups(&[10, 20], 100), vec![0..2]);
+        assert!(groups(&[], 100).is_empty());
     }
 
     #[test]

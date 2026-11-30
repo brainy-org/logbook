@@ -9,7 +9,15 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { ArrowUp, ExternalLink, FileText, SquarePen } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { android } from '../lib/platform.js';
-import { api, type AnswerSource, type MeetingSummary, type MeetingsAnswer } from '../lib/api.js';
+import {
+  api,
+  events,
+  subscribe,
+  type AnswerSource,
+  type AskProgress,
+  type MeetingSummary,
+  type MeetingsAnswer,
+} from '../lib/api.js';
 import { Markdown } from './Markdown.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
 
@@ -18,6 +26,20 @@ export interface AskTurn {
   question: string;
   answer: MeetingsAnswer | null;
   error: string | null;
+}
+
+/** Where the answer is, in words. */
+function progressText(p: AskProgress | null): string {
+  switch (p?.step) {
+    case 'reading':
+      return `Reading the meetings: ${p.done} of ${p.total}`;
+    case 'notes':
+      return `Many meetings: taking notes, part ${Math.min(p.done + 1, p.total)} of ${p.total}`;
+    case 'answering':
+      return 'Writing the answer…';
+    default:
+      return 'Looking for the meetings…';
+  }
 }
 
 /** The page id at the end of a brainy address, `…/w/<workspace>/<page>`. */
@@ -36,6 +58,8 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
   const [draft, setDraft] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const waiting = turns.some((t) => !t.answer && !t.error);
+  const [progress, setProgress] = useState<AskProgress | null>(null);
+  useEffect(() => subscribe(events.askProgress(setProgress)), []);
 
   const byPage = useMemo(() => {
     const map = new Map<string, MeetingSummary>();
@@ -53,6 +77,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
       t.answer ? [{ question: t.question, answer: t.answer.markdown }] : [],
     );
     setDraft('');
+    setProgress(null);
     const i = turns.length;
     setTurns((all) => [...all, { question, answer: null, error: null }]);
     const settle = (change: Partial<AskTurn>) =>
@@ -107,7 +132,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
               </div>
               <div className="mt-3">
                 {!turn.answer && !turn.error && (
-                  <p className="animate-pulse text-sm text-neutral-500">Reading the meetings…</p>
+                  <p className="animate-pulse text-sm text-neutral-500">{progressText(progress)}</p>
                 )}
                 {turn.error && (
                   <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">

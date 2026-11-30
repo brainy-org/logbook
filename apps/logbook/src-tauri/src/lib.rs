@@ -325,7 +325,12 @@ async fn ask_meetings(
             answer: t.answer,
         })
         .collect();
-    ask::ask(&brainy, &space, options, earlier, &question)
+    // Where the answer is, to the page: one over many meetings takes minutes.
+    let handle = app.handle.clone();
+    let progress = move |p: ask::Progress| {
+        let _ = tauri::Emitter::emit(&handle, "ask-progress", p);
+    };
+    ask::ask(&brainy, &space, options, earlier, &question, &progress)
         .await
         .map_err(text)
 }

@@ -47,6 +47,13 @@ export interface AnswerSource {
   url: string;
 }
 
+/** Where an answer is (client ask.rs, `Progress`): one over many meetings takes minutes. */
+export type AskProgress =
+  | { step: 'planning' }
+  | { step: 'reading'; done: number; total: number }
+  | { step: 'notes'; done: number; total: number }
+  | { step: 'answering' };
+
 /** A question about past meetings, answered by the settings' model from brainy's pages. */
 export interface MeetingsAnswer {
   markdown: string;
@@ -327,6 +334,9 @@ export const events = {
   call: (f: (c: Call | null) => void) => listen<Call | null>('call', (e) => f(e.payload)),
   /** A pending meeting's state as it is finished. */
   finishing: (f: (m: Finishing) => void) => listen<Finishing>('finishing', (e) => f(e.payload)),
+  /** Where the answer to a question about past meetings is. */
+  askProgress: (f: (p: AskProgress) => void) =>
+    listen<AskProgress>('ask-progress', (e) => f(e.payload)),
   /** A screenshot taken by the shortcut while a meeting is recorded. */
   screenshot: (f: (s: Shot) => void) => listen<Shot>('screenshot', (e) => f(e.payload)),
   screenshotFailed: (f: (m: string) => void) =>
