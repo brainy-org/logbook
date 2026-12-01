@@ -201,9 +201,13 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
               if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
             }}
             disabled={state.phase === 'finishing'}
-            placeholder="Untitled meeting"
+            placeholder={state.call ?? 'Untitled meeting'}
             aria-label="Title"
-            title="The meeting's title: the page in brainy takes it"
+            title={
+              state.call && !title
+                ? "The call's name, from its window: with no title of yours, the report makes the meeting's title of it"
+                : "The meeting's title: the page in brainy takes it"
+            }
             className="w-full bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 disabled:opacity-100"
           />
           <p className={`mt-1 mb-6 text-sm ${mutedTextClass}`}>

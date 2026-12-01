@@ -46,6 +46,9 @@ pub struct State {
     /// follows. Before, the audio is recorded and waits for them.
     pub ready: bool,
     pub title: String,
+    /// The name of the call it records, from its window (calls.rs): shown
+    /// while it has no title.
+    pub call: Option<String>,
     /// Milliseconds since the Unix epoch; set once recording starts.
     pub started: Option<u64>,
     /// The channels, as the utterances name them.
@@ -101,6 +104,19 @@ impl Recorder {
         }
     }
 
+    /// The name of the call recorded, from meeting `part` on: the pages
+    /// are told.
+    pub fn set_call(&self, app: &AppHandle, part: usize, name: String) {
+        if let Some(r) = self.running.lock().unwrap().as_mut() {
+            if r.state.call.as_deref() == Some(name.as_str()) {
+                return;
+            }
+            r.notes.set_call(part, &name);
+            r.state.call = Some(name);
+            let _ = app.emit("meeting-state", Some(&r.state));
+        }
+    }
+
     /// Ends the recording; the meeting goes on to its end.
     pub fn stop(&self, app: &AppHandle) {
         stop(&self.running, app);
@@ -128,6 +144,7 @@ impl Recorder {
                 phase: Phase::Preparing,
                 ready: false,
                 title: publish.title.clone().unwrap_or_default(),
+                call: None,
                 started: None,
                 channels: Vec::new(),
                 me: publish.me.clone(),

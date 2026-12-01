@@ -263,6 +263,14 @@ speakers already have); the person names the speaker from them, which
 saves the voice as any rename, or says no. Never a rename by itself
 (`docs/decisions/2026-12-01-speakers-named-by-the-meeting.md`).
 
+For a call the person gave no title (`call`: the title of the call
+app's window, as the app writes it, its words maybe in it), the model is
+also asked for the meeting's title, after the report, in a `<title>`
+block (`split_title`): the meeting's name the window holds without the
+app's words, or a short one from what was said. One line of at most 150
+characters, kept only when asked; the client makes it the meeting's
+title (`docs/decisions/2026-12-01-a-call-named-by-its-window.md`).
+
 ## Fields
 
 A meeting written under a parent page is a row of its year's collection

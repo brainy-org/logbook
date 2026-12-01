@@ -337,7 +337,7 @@ export function SettingsPage({
                 checked={s.calls.notice}
                 onChange={(v) => update((n) => (n.calls.notice = v))}
                 label="Notice when a call starts"
-                help={`When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. A meeting started by hand in the Call mode also stops when the call ends, and is finished as by Stop. The meeting takes the call's name from its window unless you gave it a title${macos ? ' (macOS: with the Screen Recording permission, as for screenshots)' : ''}. Calls in a browser are not noticed.${macos ? ' Needs macOS 14.4.' : ''}`}
+                help={`When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. A meeting started by hand in the Call mode also stops when the call ends, and is finished as by Stop. The call's name, from its window, makes the meeting's title unless you give one: the report's model takes the meeting's name out of it${macos ? ' (macOS: with the Screen Recording permission, as for screenshots)' : ''}. Calls in a browser are not noticed.${macos ? ' Needs macOS 14.4.' : ''}`}
               />
               {s.calls.notice && (
                 <Toggle

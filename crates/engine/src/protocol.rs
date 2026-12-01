@@ -203,7 +203,7 @@ pub enum PassPhase {
 /// `POST /reports`: the meeting's report written by the server's model
 /// (engine report.rs). The client sends the transcript as Markdown with
 /// the speakers' names it gave them: the server never sees its voices.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ReportRequest {
     #[serde(default)]
     pub title: String,
@@ -216,6 +216,12 @@ pub struct ReportRequest {
     /// certain (`Report::names`). Missing from an older client: none asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unnamed: Vec<String>,
+    /// The name of the call recorded, as its window gave it, words of the
+    /// call app's in it maybe: the model makes the meeting's title of it
+    /// (`Report::title`). Only for a meeting the person gave no title.
+    /// Missing from an older client: no title asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// `POST /reports` answers with the report as Markdown, and the names the
@@ -226,6 +232,10 @@ pub struct Report {
     /// Missing from an older server: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<NameHint>,
+    /// The meeting's title, made from `ReportRequest::call`; none when it
+    /// was not asked, or from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A speaker without a name named by the meeting itself: called by it, or

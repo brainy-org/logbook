@@ -238,6 +238,9 @@ struct Book {
     /// The title given during the recording: the meetings that start
     /// after take it.
     title: Option<String>,
+    /// The name of the call recorded: the meetings that start after take
+    /// it too.
+    call: Option<String>,
 }
 
 impl Notebook {
@@ -274,13 +277,28 @@ impl Notebook {
         book.title = Some(title);
     }
 
+    /// The name of the call recorded is `name` from meeting `n` on.
+    pub fn set_call(&self, n: usize, name: &str) {
+        let mut book = self.0.lock().unwrap();
+        for (&m, written) in &book.parts {
+            if m >= n {
+                written.lock().unwrap().call = Some(name.to_string());
+            }
+        }
+        book.call = Some(name.to_string());
+    }
+
     /// The title given during the recording, if one was.
     fn title(&self) -> Option<String> {
         self.0.lock().unwrap().title.clone()
     }
 
     fn open(&self, n: usize) -> Notes {
-        self.0.lock().unwrap().parts.entry(n).or_default().clone()
+        let mut book = self.0.lock().unwrap();
+        let call = book.call.clone();
+        let notes = book.parts.entry(n).or_default().clone();
+        notes.lock().unwrap().call = call;
+        notes
     }
 
     fn close(&self, n: usize) {

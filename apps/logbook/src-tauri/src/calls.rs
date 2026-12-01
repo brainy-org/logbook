@@ -19,8 +19,9 @@
 //! when the call ends, and the meeting is finished as by Stop: one started
 //! for the call, or by hand in the Call mode (`tie`, lib.rs
 //! `start_meeting`), before the call or during it. One in another mode
-//! never does: the room goes on after the call. A tied recording with no
-//! title of its own takes the call's name.
+//! never does: the room goes on after the call. A tied recording is told
+//! the call's name: shown while it has no title, and made the meeting's
+//! title by the report's model unless the person gives one.
 //!
 //! A call in a browser (Meet, Teams on the web) is not noticed: its
 //! microphone is the browser's, as for any page.
@@ -97,37 +98,65 @@ pub struct Window {
     pub title: String,
 }
 
-/// The meeting's name in a call app's window title: what comes before the
-/// first " | " ("Weekly sync | Contoso | someone@contoso.com" in Teams),
-/// unless it is only the app's name ("Zoom Meeting", "Microsoft Teams").
+/// The call's name in the title of its window, read without knowing how
+/// the app writes its titles, which change with its versions and its
+/// language. Titles cut by " | " lose the parts every other such window
+/// of the app has too (in Teams the organization and the account:
+/// "Partecipazione alla riunione | Weekly sync | Contoso | me@contoso.com"
+/// beside "Chat | Someone | Contoso | me@contoso.com"), and any part with
+/// an address in it; a title, or what is left of it, that is only the
+/// app's name names nothing ("Zoom Meeting", "Microsoft Teams"). What is
+/// left is shown as it is: a word of the app's ("Partecipazione alla
+/// riunione") may stay in it, and the report's model makes the meeting's
+/// title of it (engine report.rs).
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
-fn meeting_name(title: &str, app: &str) -> Option<String> {
-    let name = title.split(" | ").next().unwrap_or_default().trim();
+fn call_name(title: &str, app: &str, others: &[&str]) -> Option<String> {
+    let cut = |t: &str| -> Vec<String> {
+        t.split(" | ")
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect()
+    };
+    let mut parts = cut(title);
+    if parts.len() > 1 {
+        let others: Vec<Vec<String>> = others
+            .iter()
+            .map(|t| cut(t))
+            .filter(|o| o.len() > 1 && *o != parts)
+            .collect();
+        if !others.is_empty() {
+            parts.retain(|p| !others.iter().all(|o| o.contains(p)));
+        }
+        parts.retain(|p| !p.contains('@'));
+    }
     let generic: &[&str] = match app {
         // "Teams NRC": a hidden window Teams keeps open (seen on macOS 27).
         "Teams" => &["microsoft teams", "teams nrc"],
         "Webex" => &["webex", "cisco webex"],
         other => &[other],
     };
-    let lower = name.to_lowercase();
-    if name.is_empty() || generic.iter().any(|g| lower.starts_with(&g.to_lowercase())) {
-        return None;
-    }
-    Some(name.to_string())
+    parts.retain(|p| {
+        let lower = p.to_lowercase();
+        !generic.iter().any(|g| lower.starts_with(&g.to_lowercase()))
+    });
+    (!parts.is_empty()).then(|| parts.join(" | "))
 }
 
-/// Names the call from the windows of its app: each window's first sight
-/// is kept, and the call's window is the first of its app that opened
-/// from `OPENED_BEFORE` before the call on, with a name in its title. It
-/// stays the call's until it closes; its title may change (a pre-join
-/// screen, then the meeting), and the name with it.
+/// Names the call from the windows of its app; each window's first sight
+/// is kept. The call's window is the first of its app with a name that
+/// opened from `OPENED_BEFORE` before the call on: it stays the call's
+/// until it closes, and its title is followed (a pre-join screen, then the
+/// meeting). Without one, a meeting window opened earlier (a pre-join
+/// screen left open for minutes): the latest of the app's windows with a
+/// name other than the oldest, which is the app's main one; it is chosen
+/// again at each look, and gives way to a window that opens with the call.
 #[derive(Default)]
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Namer {
     /// When each window open was first seen; only those still open.
     seen: HashMap<u64, Instant>,
-    /// The call's window and the name it gave.
-    chosen: Option<(u64, String)>,
+    /// The window that opened with the call.
+    chosen: Option<u64>,
 }
 
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
@@ -144,29 +173,36 @@ impl Namer {
 
     /// The call's name, for the call of `app` that started at `since`.
     fn name(&mut self, windows: &[Window], app: &str, since: Instant) -> Option<String> {
-        if let Some((id, _)) = &self.chosen {
-            let id = *id;
+        let titles: Vec<&str> = windows
+            .iter()
+            .filter(|w| w.app == app)
+            .map(|w| w.title.as_str())
+            .collect();
+        let name = |w: &Window| call_name(&w.title, app, &titles);
+        if let Some(id) = self.chosen {
             match windows.iter().find(|w| w.id == id) {
-                Some(window) => {
-                    if let Some(name) = meeting_name(&window.title, app) {
-                        self.chosen = Some((id, name));
-                    }
-                    return self.chosen.as_ref().map(|(_, name)| name.clone());
-                }
+                Some(window) => return name(window),
                 None => self.chosen = None,
             }
         }
-        let from = since.checked_sub(OPENED_BEFORE).unwrap_or(since);
-        let found = windows
+        // The app's windows with a name, by when they were first seen.
+        let mut named: Vec<(Instant, u64, String)> = windows
             .iter()
             .filter(|w| w.app == app)
-            .filter_map(|w| {
-                let seen = *self.seen.get(&w.id)?;
-                (seen >= from).then_some((seen, w.id, meeting_name(&w.title, app)?))
-            })
-            .min_by_key(|(seen, id, _)| (*seen, *id))?;
-        self.chosen = Some((found.1, found.2.clone()));
-        Some(found.2)
+            .filter_map(|w| Some((*self.seen.get(&w.id)?, w.id, name(w)?)))
+            .collect();
+        named.sort_by_key(|(seen, id, _)| (*seen, *id));
+        let from = since.checked_sub(OPENED_BEFORE).unwrap_or(since);
+        if let Some((_, id, name)) = named.iter().find(|(seen, _, _)| *seen >= from) {
+            self.chosen = Some(*id);
+            return Some(name.clone());
+        }
+        // The oldest is the main window: never the call's.
+        named
+            .iter()
+            .skip(1)
+            .next_back()
+            .map(|(_, _, name)| name.clone())
     }
 
     /// The call is over: its window no longer names anything.
@@ -262,15 +298,13 @@ pub fn watch(handle: tauri::AppHandle) {
         // Noticed even when off: turned on during the call, it is not news.
         let busy = app.recorder.state().is_some();
         if settings.calls.notice && !busy && settings.calls.record {
-            match crate::record_call(app, handle.clone(), call.title.clone()) {
+            match crate::record_call(app, handle.clone()) {
                 Ok(_) => call.recording = true,
                 Err(error) => tracing::warn!("the call could not be recorded: {error}"),
             }
         }
-        // A recording started by hand and tied, before the call: its title.
-        if busy {
-            name_recording(handle, app, None, call.title.as_deref());
-        }
+        // The recording started for it, or by hand and tied before it.
+        name_recording(handle, app, call.title.as_deref());
         *app.calls.current.lock().unwrap() = Some(call.clone());
         if !settings.calls.notice || busy {
             return;
@@ -305,30 +339,26 @@ pub fn watch(handle: tauri::AppHandle) {
     /// notice and the tied recording follow it.
     fn named(handle: &tauri::AppHandle, app: &crate::App, title: Option<String>) {
         let Some(title) = title else { return };
-        let (call, before) = {
+        let call = {
             let mut current = app.calls.current.lock().unwrap();
             let Some(call) = current.as_mut() else { return };
             if call.title.as_deref() == Some(title.as_str()) {
                 return;
             }
-            let before = call.title.replace(title.clone());
-            (call.clone(), before)
+            call.title = Some(title.clone());
+            call.clone()
         };
         tracing::info!("the {} call is \"{title}\"", call.app);
-        name_recording(handle, app, before.as_deref(), Some(&title));
+        name_recording(handle, app, Some(&title));
         if app.settings().calls.notice {
             let _ = handle.emit("call", Some(call));
         }
     }
 
-    /// The tied recording takes the call's name, unless the person gave it
-    /// a title: its title is empty, or the call's earlier name.
-    fn name_recording(
-        handle: &tauri::AppHandle,
-        app: &crate::App,
-        before: Option<&str>,
-        title: Option<&str>,
-    ) {
+    /// The tied recording is told the call's name: shown while it has no
+    /// title, and the report's model makes the meeting's title of it
+    /// unless the person gives one (client meeting.rs, `call`).
+    fn name_recording(handle: &tauri::AppHandle, app: &crate::App, title: Option<&str>) {
         let Some(title) = title else { return };
         if !app.calls.tied.load(Ordering::SeqCst) {
             return;
@@ -336,10 +366,7 @@ pub fn watch(handle: tauri::AppHandle) {
         let Some(state) = app.recorder.state() else {
             return;
         };
-        if state.title.is_empty() || Some(state.title.as_str()) == before {
-            app.recorder
-                .set_title(handle, state.part, title.to_string());
-        }
+        app.recorder.set_call(handle, state.part, title.to_string());
     }
 }
 
@@ -363,18 +390,38 @@ mod tests {
         }
     }
 
+    /// Teams' titles as macOS 27 listed them, in Italian.
+    const MEETING: &str = "Partecipazione alla riunione | BCService: sessione AI assisted | \
+                           Relatech SpA | someone@relatech.com";
+    const MAIN: &str = "Chat | Giovanni | Relatech SpA | someone@relatech.com";
+
     #[test]
-    fn a_meeting_s_name_is_before_the_first_bar() {
+    fn what_every_window_of_the_app_has_is_not_the_call_s_name() {
+        let teams = [MEETING, MAIN, "Microsoft Teams", "Teams NRC"];
         assert_eq!(
-            meeting_name("Weekly sync | Contoso | someone@contoso.com", "Teams").as_deref(),
-            Some("Weekly sync")
+            call_name(MEETING, "Teams", &teams).as_deref(),
+            Some("Partecipazione alla riunione | BCService: sessione AI assisted")
         );
-        assert_eq!(meeting_name("Zoom Meeting", "Zoom"), None);
-        assert_eq!(meeting_name("Microsoft Teams", "Teams"), None);
-        assert_eq!(meeting_name("Teams NRC", "Teams"), None);
-        assert_eq!(meeting_name(" | Contoso", "Teams"), None);
+        // Alone, only the address goes.
         assert_eq!(
-            meeting_name("Huddle in #design", "Slack").as_deref(),
+            call_name(MEETING, "Teams", &[MEETING]).as_deref(),
+            Some("Partecipazione alla riunione | BCService: sessione AI assisted | Relatech SpA")
+        );
+        // The meeting's chat in the main window keeps the meeting's name.
+        let chat = "Chat | BCService: sessione AI assisted | Relatech SpA | someone@relatech.com";
+        assert_eq!(
+            call_name(MEETING, "Teams", &[MEETING, chat, MAIN]).as_deref(),
+            Some("Partecipazione alla riunione | BCService: sessione AI assisted")
+        );
+        assert_eq!(call_name("Zoom Meeting", "Zoom", &[]), None);
+        assert_eq!(call_name("Microsoft Teams", "Teams", &teams), None);
+        assert_eq!(call_name("Teams NRC", "Teams", &teams), None);
+        assert_eq!(
+            call_name(" | Contoso", "Teams", &[]).as_deref(),
+            Some("Contoso")
+        );
+        assert_eq!(
+            call_name("Huddle in #design", "Slack", &[]).as_deref(),
             Some("Huddle in #design")
         );
     }
@@ -383,7 +430,7 @@ mod tests {
     fn the_call_s_window_is_one_that_opened_with_it() {
         let mut namer = Namer::default();
         let start = Instant::now();
-        let main = window(1, "Teams", "Chat | Someone | Contoso | me@contoso.com");
+        let main = window(1, "Teams", MAIN);
         namer.saw(std::slice::from_ref(&main), start);
 
         // The call starts long after: the main window is not its.
@@ -393,32 +440,58 @@ mod tests {
         assert_eq!(namer.name(&windows, "Teams", call), None);
 
         // Its window opens: named, and renamed with its title.
-        let windows = vec![main.clone(), window(2, "Teams", "Join | Contoso")];
+        let joining = "Join | Relatech SpA | someone@relatech.com";
+        let windows = vec![main.clone(), window(2, "Teams", joining)];
         namer.saw(&windows, call + EVERY);
         assert_eq!(namer.name(&windows, "Teams", call).as_deref(), Some("Join"));
-        let windows = vec![main.clone(), window(2, "Teams", "Weekly sync | Contoso")];
-        assert_eq!(
-            namer.name(&windows, "Teams", call).as_deref(),
-            Some("Weekly sync")
-        );
+        let windows = vec![main.clone(), window(2, "Teams", MEETING)];
+        let named = Some("Partecipazione alla riunione | BCService: sessione AI assisted");
+        assert_eq!(namer.name(&windows, "Teams", call).as_deref(), named);
 
         // Another window that opens later does not take its place.
+        let compact = "Compact | Weekly | Relatech SpA | someone@relatech.com";
         let windows = vec![
             main.clone(),
-            window(2, "Teams", "Weekly sync | Contoso"),
-            window(3, "Teams", "Weekly sync (compact) | Contoso"),
+            window(2, "Teams", MEETING),
+            window(3, "Teams", compact),
         ];
         namer.saw(&windows, call + EVERY * 2);
-        assert_eq!(
-            namer.name(&windows, "Teams", call).as_deref(),
-            Some("Weekly sync")
-        );
+        assert_eq!(namer.name(&windows, "Teams", call).as_deref(), named);
 
         // A window of another app is never the call's.
         let mut other = Namer::default();
         let windows = vec![window(4, "Zoom", "Planning")];
         other.saw(&windows, call);
         assert_eq!(other.name(&windows, "Teams", call), None);
+    }
+
+    #[test]
+    fn a_meeting_window_open_for_minutes_before_the_call_is_the_call_s() {
+        let mut namer = Namer::default();
+        let start = Instant::now();
+        let windows = vec![
+            window(1, "Teams", MAIN),
+            window(2, "Teams", "Microsoft Teams"),
+        ];
+        namer.saw(&windows, start);
+        // The pre-join screen, five minutes before the microphone.
+        let prejoin = start + Duration::from_secs(60);
+        let windows = vec![
+            window(1, "Teams", MAIN),
+            window(2, "Teams", "Microsoft Teams"),
+            window(5, "Teams", MEETING),
+        ];
+        namer.saw(&windows, prejoin);
+        let call = prejoin + Duration::from_secs(300);
+        namer.saw(&windows, call);
+        assert_eq!(
+            namer.name(&windows, "Teams", call).as_deref(),
+            Some("Partecipazione alla riunione | BCService: sessione AI assisted")
+        );
+        // The main window alone names no call.
+        let windows = vec![window(1, "Teams", MAIN)];
+        namer.saw(&windows, call + EVERY);
+        assert_eq!(namer.name(&windows, "Teams", call), None);
     }
 
     #[test]

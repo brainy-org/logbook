@@ -73,6 +73,11 @@ pub struct Saved {
     pub brainy_url: Option<String>,
     pub parent: Option<String>,
     pub title: Option<String>,
+    /// The name of the call recorded, from its window (the app's
+    /// calls.rs): with no title, the report's model makes the meeting's of
+    /// it, or it is the title (meeting.rs, `finish`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     pub me: String,
     /// Have a language model write the meeting's report (engine report.rs).
     #[serde(default)]
@@ -535,6 +540,7 @@ mod tests {
                 brainy_url: None,
                 parent: None,
                 title: None,
+                call: None,
                 me: "Me".into(),
                 report: false,
                 keep: false,

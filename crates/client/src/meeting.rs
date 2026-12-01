@@ -46,6 +46,9 @@ pub struct Written {
     /// A title given during the meeting, in place of the one it started
     /// with.
     pub title: Option<String>,
+    /// The name of the call recorded, from its window: the report's model
+    /// makes the meeting's title of it when the person gave none.
+    pub call: Option<String>,
 }
 
 /// Where meetings are transcribed: logbook-server, or this process.
@@ -180,6 +183,7 @@ impl Publish {
             brainy_url: self.brainy_url.clone(),
             parent: self.parent.clone(),
             title: self.title.clone(),
+            call: None,
             me: self.me.clone(),
             report: self.report,
             keep: self.keep,
@@ -731,6 +735,12 @@ pub async fn finish(
         name_hints: Vec::new(),
     };
     let saved = pending.meeting.publish.clone();
+    // The call's name, for a meeting the person gave no title.
+    let call = saved
+        .call
+        .clone()
+        .filter(|c| !c.trim().is_empty())
+        .filter(|_| saved.title.as_deref().is_none_or(|t| t.trim().is_empty()));
     // Not asked again of a meeting finished again (`report.md`).
     let kept_report = pending.report();
     if saved.report {
@@ -743,10 +753,23 @@ pub async fn finish(
         (false, _) => None,
         (true, Some(markdown)) => Some(Ok(Report {
             markdown,
-            names: Vec::new(),
+            ..Report::default()
         })),
-        (true, None) => Some(report_markdown(backend, &kept_meeting).await),
+        (true, None) => Some(report_markdown(backend, &kept_meeting, call.as_deref()).await),
     };
+    // A call without a title of the person's: the report's title, or the
+    // call's name. Kept with the meeting: finished again, it is the same.
+    let made = report
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|r| r.title.clone())
+        .or(call);
+    if let Some(title) = made {
+        info!("the meeting is \"{title}\"");
+        kept_meeting.title = title.clone();
+        pending.meeting.publish.title = Some(title);
+        pending.save()?;
+    }
     if let Some(Ok(report)) = &report
         && let Err(error) = pending.save_report(&report.markdown)
     {
@@ -863,8 +886,10 @@ pub async fn write_report(
     kept: &mut history::Kept,
     images: &Path,
 ) {
-    match report_markdown(backend, kept).await {
-        Ok(Report { markdown, names }) => {
+    match report_markdown(backend, kept, None).await {
+        Ok(Report {
+            markdown, names, ..
+        }) => {
             kept.name_hints = name_hints(kept, names);
             put_report(brainy, kept, markdown.clone(), images).await;
             if let Some(b) = brainy
@@ -881,18 +906,31 @@ pub async fn write_report(
 }
 
 /// The report the model writes of `kept`, with the screenshots of its
-/// notes it left out, and the names it found for its speakers without one.
-async fn report_markdown(backend: &Backend, kept: &history::Kept) -> Result<Report> {
+/// notes it left out, the names it found for its speakers without one,
+/// and with `call` (the name of the call recorded, for a meeting without
+/// a title) the meeting's title.
+async fn report_markdown(
+    backend: &Backend,
+    kept: &history::Kept,
+    call: Option<&str>,
+) -> Result<Report> {
     let request = ReportRequest {
-        title: kept.title.clone(),
+        // Its title is only the default one: the call's name says more.
+        title: if call.is_some() {
+            String::new()
+        } else {
+            kept.title.clone()
+        },
         notes: kept.notes.clone(),
         transcript: kept.transcript(),
         unnamed: kept.writer.unnamed(),
+        call: call.map(str::to_string),
     };
     let report = backend.report(request).await?;
     Ok(Report {
         markdown: shots::with_missing(&report.markdown, &kept.notes),
         names: report.names,
+        title: report.title,
     })
 }
 
@@ -1372,6 +1410,10 @@ pub(crate) async fn meeting_at(
     }
     if let Some(title) = written.title {
         pending.meeting.publish.title = Some(title).filter(|t| !t.trim().is_empty());
+        pending.save()?;
+    }
+    if let Some(call) = written.call {
+        pending.meeting.publish.call = Some(call);
         pending.save()?;
     }
     if let Some(warnings) = live.finalized {

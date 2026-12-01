@@ -21,6 +21,12 @@
 //! the words that show it, and is kept only if those words are in the
 //! transcript and hold the name (`names`): a suggestion the person accepts
 //! or not, never a rename (docs/decisions/2026-12-01-speakers-named-by-the-meeting.md).
+//!
+//! For a call the person gave no title (`ReportRequest::call`, the title
+//! of the call app's window, however the app writes it), the model also
+//! gives the meeting's title: the meeting's name the window holds without
+//! the app's words, or one from what was said
+//! (docs/decisions/2026-12-01-a-call-named-by-its-window.md).
 
 use anyhow::{Context, Result, bail};
 use tracing::info;
@@ -126,6 +132,19 @@ show it (one sentence, holding the name):
 </names>
 With nobody certain, leave the block out.";
 
+/// What the model is asked after the report for a call without a title;
+/// `{call}` its window's title.
+const TITLE: &str = "The meeting was a call, and the title of the call app's window was: \
+\"{call}\". Besides the meeting's name it may hold words of the app (its name, \"Meeting\", \
+\"Joining the meeting\", the name of a view), in any language. After the report, on a line \
+of its own, give the meeting's title between <title> and </title>: the meeting's name as the \
+window writes it, without the app's words; if the window names no meeting, a short title of \
+at most eight words, in the transcript's language, for what the meeting was about. Plain \
+text, no quotes.";
+
+/// The longest title kept, in characters.
+const MAX_TITLE: usize = 150;
+
 /// The longest quote kept, in characters: one sentence.
 const MAX_QUOTE: usize = 300;
 /// The longest name kept, in words: "Anna Maria De Luca".
@@ -191,7 +210,18 @@ pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> 
         user.push_str("\n\n");
         user.push_str(&NAMES.replace("{unnamed}", &request.unnamed.join(", ")));
     }
+    let call = request
+        .call
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    if let Some(call) = call {
+        user.push_str("\n\n");
+        user.push_str(&TITLE.replace("{call}", call));
+    }
     let answer = llm::ask(agent, options, INSTRUCTIONS, user)?;
+    let (answer, title) = split_title(&answer);
+    let title = title.filter(|_| call.is_some());
     let (answer, found) = split_names(&answer);
     let markdown = clean(&answer);
     if markdown.is_empty() {
@@ -204,7 +234,31 @@ pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> 
             "the meeting names speakers without a name"
         );
     }
-    Ok(Report { markdown, names })
+    Ok(Report {
+        markdown,
+        names,
+        title,
+    })
+}
+
+/// The answer without its `<title>` block, and the title in it: one line,
+/// at most `MAX_TITLE` characters, its quotes and Markdown off; none when
+/// there is no block or it holds nothing like a title.
+fn split_title(answer: &str) -> (String, Option<String>) {
+    let (Some(start), Some(end)) = (answer.rfind("<title>"), answer.rfind("</title>")) else {
+        return (answer.to_string(), None);
+    };
+    if end < start {
+        return (answer.to_string(), None);
+    }
+    let rest = format!("{}{}", &answer[..start], &answer[end + "</title>".len()..]);
+    let title = answer[start + "<title>".len()..end]
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '*' | '#' | '`' | '“' | '”' | '«' | '»'))
+        .trim();
+    let title = (!title.is_empty() && !title.contains('\n') && title.chars().count() <= MAX_TITLE)
+        .then(|| title.to_string());
+    (rest, title)
 }
 
 /// The answer without its `<names>` block, and the names in it; none
@@ -462,6 +516,7 @@ mod tests {
             notes: "- budget".into(),
             transcript: "**Luca** · 00:04\n\nIl budget è approvato.".into(),
             unnamed: Vec::new(),
+            call: None,
         };
         let report = write(&llm::agent(&options), &options, &request).unwrap();
         assert_eq!(report.markdown, "## Summary\nDone.");
@@ -497,6 +552,7 @@ mod tests {
             notes: "- hiring".into(),
             transcript,
             unnamed: Vec::new(),
+            call: None,
         };
         let report = write(&llm::agent(&options), &options, &request).unwrap();
         assert_eq!(report.markdown, "## Summary\nLong.");
@@ -529,6 +585,7 @@ mod tests {
                 "**Marco** · 00:04\n\nLuca, ci mandi le slide?\n\n**Speaker 2** · 00:06\n\nSì."
                     .into(),
             unnamed: vec!["Speaker 2".into()],
+            call: None,
         };
         let report = write(&llm::agent(&options), &options, &request).unwrap();
         assert_eq!(report.markdown, "## Riepilogo\nFatto.");
@@ -541,6 +598,35 @@ mod tests {
     }
 
     #[test]
+    fn a_call_s_title_comes_after_the_report_and_only_when_asked() {
+        let (options, server) = model(2, |_| {
+            "## Riepilogo\nFatto.\n\n<title>BCService: sessione AI assisted</title>".into()
+        });
+        let call = "Partecipazione alla riunione | BCService: sessione AI assisted";
+        let request = ReportRequest {
+            transcript: "**Marco** · 00:04\n\nIniziamo.".into(),
+            call: Some(call.into()),
+            ..ReportRequest::default()
+        };
+        let report = write(&llm::agent(&options), &options, &request).unwrap();
+        assert_eq!(report.markdown, "## Riepilogo\nFatto.");
+        assert_eq!(
+            report.title.as_deref(),
+            Some("BCService: sessione AI assisted")
+        );
+        // Not asked: a title the model gives anyway is dropped.
+        let request = ReportRequest {
+            call: None,
+            ..request
+        };
+        let report = write(&llm::agent(&options), &options, &request).unwrap();
+        assert_eq!(report.title, None);
+        let sent = server.join().unwrap();
+        assert!(sent[0].contains(call));
+        assert!(!sent[1].contains("<title>"));
+    }
+
+    #[test]
     fn a_name_is_kept_only_where_the_transcript_says_it() {
         let request = ReportRequest {
             title: String::new(),
@@ -549,6 +635,7 @@ mod tests {
                          **Speaker 2** · 00:06\n\nSono Giulia Neri, buongiorno."
                 .into(),
             unnamed: vec!["Speaker 2 (Paola?)".into(), "Speaker 3".into()],
+            call: None,
         };
         let kept = |found: Vec<NameHint>| names(found, &request);
         // As said, punctuation and case aside; a label without its question.
@@ -587,6 +674,19 @@ mod tests {
             ])
             .is_empty()
         );
+    }
+
+    #[test]
+    fn a_call_s_title_is_one_short_line() {
+        let (rest, title) = split_title("## Summary\nOk.\n<title>\"BCService\"</title>\n");
+        assert_eq!(clean(&rest), "## Summary\nOk.");
+        assert_eq!(title.as_deref(), Some("BCService"));
+        let (_, title) = split_title("## Summary\nOk.\n<title>a\nb</title>");
+        assert_eq!(title, None);
+        let (_, title) = split_title(&format!("<title>{}</title>", "x".repeat(MAX_TITLE + 1)));
+        assert_eq!(title, None);
+        let (rest, title) = split_title("## Summary\nOk.");
+        assert_eq!((rest.as_str(), title), ("## Summary\nOk.", None));
     }
 
     #[test]

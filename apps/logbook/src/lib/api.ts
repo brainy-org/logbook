@@ -93,6 +93,8 @@ export interface RecorderState {
   /** The models are loaded: until then the audio is kept and waits. */
   ready: boolean;
   title: string;
+  /** The call recorded, as its window names it: shown while there is no title. */
+  call: string | null;
   started: number | null;
   channels: string[];
   me: string;

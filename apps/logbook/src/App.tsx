@@ -270,7 +270,7 @@ export function App() {
           {recorder
             ? recorder.phase === 'finishing'
               ? 'Finishing…'
-              : recorder.title || 'Recording'
+              : recorder.title || recorder.call || 'Recording'
             : 'Logbook'}
         </span>
       </div>
