@@ -60,7 +60,9 @@ taken up again after the restart.
    notification offers to record it, or it is recorded at once. When the
    call ends the recording stops and the meeting is finished (transcript,
    report, brainy page), also when it was started by hand in the Call
-   mode.
+   mode. The meeting takes the call's name from its window (on macOS
+   with the Screen Recording permission, as for screenshots) unless you
+   gave it a title.
 2. **Write your notes** while the live transcript runs beside them. ⌘⇧1
    (Ctrl+Shift+1), from any app, or the Screen button, puts a screenshot of
    the screen under the pointer in the notes; ⌘⇧2 or Area, a part of the

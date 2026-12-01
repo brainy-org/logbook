@@ -386,13 +386,14 @@ fn start(
 }
 
 /// Records the call going on until it ends (calls.rs): in the mode last
-/// chosen if it takes the call, else Call; every voice known by name.
-fn record_call(app: &App, handle: AppHandle) -> Answer<recorder::State> {
+/// chosen if it takes the call, else Call; every voice known by name; its
+/// title the call's name, if known.
+fn record_call(app: &App, handle: AppHandle, title: Option<String>) -> Answer<recorder::State> {
     let mut settings = app.settings();
     if !settings.audio.mode.call() {
         settings.audio.mode = Mode::Call;
     }
-    let state = start(app, handle, &settings, None, Vec::new())?;
+    let state = start(app, handle, &settings, title, Vec::new())?;
     app.calls.tie();
     Ok(state)
 }
@@ -426,10 +427,10 @@ fn open_notification_settings(handle: AppHandle) -> Answer<()> {
 /// The call's notice's Record.
 #[tauri::command]
 fn start_call_meeting(app: State<App>, handle: AppHandle) -> Answer<recorder::State> {
-    if app.calls.current().is_none() {
+    let Some(call) = app.calls.current() else {
         return Err("the call has ended".into());
-    }
-    record_call(&app, handle)
+    };
+    record_call(&app, handle, call.title)
 }
 
 #[tauri::command]

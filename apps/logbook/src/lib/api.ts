@@ -76,6 +76,8 @@ export interface Devices {
 export interface Call {
   /** "Teams". */
   app: string;
+  /** The meeting's name, from its window's title, once known. */
+  title: string | null;
   /** Recorded since it started (`calls.record`). */
   recording: boolean;
   /** macOS refused its notification: off for Logbook in the system's settings. */

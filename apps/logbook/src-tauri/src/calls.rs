@@ -7,30 +7,46 @@
 //! sessions of every capture device (WASAPI) and the process holding each,
 //! or the call app it was started by (Teams' audio runs in a child).
 //!
+//! The call's name is the title of the call app's window that opened with
+//! it (`Namer`): the meeting's own window, not the main one, whatever
+//! language the app speaks. On macOS window titles need the Screen
+//! Recording permission (the screenshots' too): without it there is no
+//! name, and nothing else changes.
+//!
 //! With the settings' `calls.notice` the person is told (a notification,
 //! and `call` to the pages, whose notice has Record); with `calls.record`
 //! too the recording starts at once. A recording tied to the call stops
 //! when the call ends, and the meeting is finished as by Stop: one started
 //! for the call, or by hand in the Call mode (`tie`, lib.rs
 //! `start_meeting`), before the call or during it. One in another mode
-//! never does: the room goes on after the call.
+//! never does: the room goes on after the call. A tied recording with no
+//! title of its own takes the call's name.
 //!
 //! A call in a browser (Meet, Teams on the web) is not noticed: its
 //! microphone is the browser's, as for any page.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// How often the system is asked: a few dozen property reads.
+/// How often the system is asked: a few dozen property reads, and the
+/// windows of the call apps.
 #[cfg(any(target_os = "macos", windows))]
-const EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const EVERY: Duration = Duration::from_secs(2);
 
 /// How long the microphone stays free before the call is over: an app
 /// opens it again when a device changes.
 #[cfg(any(target_os = "macos", windows))]
-const ENDED_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+const ENDED_AFTER: Duration = Duration::from_secs(10);
+
+/// How long before the microphone opens the call's window may have
+/// opened: Zoom shows its meeting a few seconds before joining the audio.
+/// A window older than that is the app's main one, or another meeting's.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+const OPENED_BEFORE: Duration = Duration::from_secs(60);
 
 /// What the pages are told of the call going on. Elsewhere than macOS
 /// and Windows no call is ever noticed.
@@ -40,6 +56,8 @@ const ENDED_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 pub struct Call {
     /// "Teams".
     pub app: &'static str,
+    /// The meeting's name, from its window's title, once it is known.
+    pub title: Option<String>,
     /// Being recorded since it started (`calls.record`).
     pub recording: bool,
     /// macOS refused its notification: they are off for Logbook in the
@@ -67,10 +85,99 @@ impl Calls {
     }
 }
 
+/// A window of a call app, as the probe lists them: only those with a
+/// title.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[derive(Clone, Debug)]
+pub struct Window {
+    /// The system's id for it, as long as it is open.
+    pub id: u64,
+    /// The call app it belongs to: "Teams".
+    pub app: &'static str,
+    pub title: String,
+}
+
+/// The meeting's name in a call app's window title: what comes before the
+/// first " | " ("Weekly sync | Contoso | someone@contoso.com" in Teams),
+/// unless it is only the app's name ("Zoom Meeting", "Microsoft Teams").
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn meeting_name(title: &str, app: &str) -> Option<String> {
+    let name = title.split(" | ").next().unwrap_or_default().trim();
+    let generic: &[&str] = match app {
+        // "Teams NRC": a hidden window Teams keeps open (seen on macOS 27).
+        "Teams" => &["microsoft teams", "teams nrc"],
+        "Webex" => &["webex", "cisco webex"],
+        other => &[other],
+    };
+    let lower = name.to_lowercase();
+    if name.is_empty() || generic.iter().any(|g| lower.starts_with(&g.to_lowercase())) {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// Names the call from the windows of its app: each window's first sight
+/// is kept, and the call's window is the first of its app that opened
+/// from `OPENED_BEFORE` before the call on, with a name in its title. It
+/// stays the call's until it closes; its title may change (a pre-join
+/// screen, then the meeting), and the name with it.
+#[derive(Default)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+struct Namer {
+    /// When each window open was first seen; only those still open.
+    seen: HashMap<u64, Instant>,
+    /// The call's window and the name it gave.
+    chosen: Option<(u64, String)>,
+}
+
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+impl Namer {
+    /// The windows open now: those closed are forgotten, so what it keeps
+    /// is bounded by the windows open, never by the time the app runs.
+    fn saw(&mut self, windows: &[Window], now: Instant) {
+        self.seen
+            .retain(|id, _| windows.iter().any(|w| w.id == *id));
+        for window in windows {
+            self.seen.entry(window.id).or_insert(now);
+        }
+    }
+
+    /// The call's name, for the call of `app` that started at `since`.
+    fn name(&mut self, windows: &[Window], app: &str, since: Instant) -> Option<String> {
+        if let Some((id, _)) = &self.chosen {
+            let id = *id;
+            match windows.iter().find(|w| w.id == id) {
+                Some(window) => {
+                    if let Some(name) = meeting_name(&window.title, app) {
+                        self.chosen = Some((id, name));
+                    }
+                    return self.chosen.as_ref().map(|(_, name)| name.clone());
+                }
+                None => self.chosen = None,
+            }
+        }
+        let from = since.checked_sub(OPENED_BEFORE).unwrap_or(since);
+        let found = windows
+            .iter()
+            .filter(|w| w.app == app)
+            .filter_map(|w| {
+                let seen = *self.seen.get(&w.id)?;
+                (seen >= from).then_some((seen, w.id, meeting_name(&w.title, app)?))
+            })
+            .min_by_key(|(seen, id, _)| (*seen, *id))?;
+        self.chosen = Some((found.1, found.2.clone()));
+        Some(found.2)
+    }
+
+    /// The call is over: its window no longer names anything.
+    fn forget(&mut self) {
+        self.chosen = None;
+    }
+}
+
 /// Watches for calls for as long as the app runs, on a thread of its own.
 #[cfg(any(target_os = "macos", windows))]
 pub fn watch(handle: tauri::AppHandle) {
-    use std::time::Instant;
     use tauri::{Emitter, Manager};
 
     std::thread::spawn(move || {
@@ -79,6 +186,8 @@ pub fn watch(handle: tauri::AppHandle) {
             return;
         };
         let mut quiet_since: Option<Instant> = None;
+        let mut started_at = Instant::now();
+        let mut namer = Namer::default();
         loop {
             std::thread::sleep(EVERY);
             let app = handle.state::<crate::App>();
@@ -86,19 +195,35 @@ pub fn watch(handle: tauri::AppHandle) {
             if app.recorder.state().is_none() {
                 app.calls.tied.store(false, Ordering::SeqCst);
             }
-            let holding = probe.call_app();
+            // The windows only for a name the person may see: calls noticed.
+            let look = probe.look(app.settings().calls.notice);
+            let now = Instant::now();
+            namer.saw(&look.windows, now);
             let going = app.calls.current().map(|call| call.app);
-            match (holding, going) {
-                (Some(name), going) => {
+            match (look.app, going) {
+                (Some(name), None) => {
                     quiet_since = None;
-                    if going.is_none() {
-                        started(&handle, &app, name);
-                    }
+                    started_at = now;
+                    let titles: Vec<&str> = look
+                        .windows
+                        .iter()
+                        .filter(|w| w.app == name)
+                        .map(|w| w.title.as_str())
+                        .collect();
+                    tracing::info!("{name}'s windows as the call starts: {titles:?}");
+                    let title = namer.name(&look.windows, name, started_at);
+                    started(&handle, &app, name, title);
+                }
+                (Some(name), Some(_)) => {
+                    quiet_since = None;
+                    let title = namer.name(&look.windows, name, started_at);
+                    named(&handle, &app, title);
                 }
                 (None, Some(name)) => {
                     let since = *quiet_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= ENDED_AFTER {
                         quiet_since = None;
+                        namer.forget();
                         *app.calls.current.lock().unwrap() = None;
                         tracing::info!("the call has ended");
                         if app.calls.tied.swap(false, Ordering::SeqCst)
@@ -120,36 +245,53 @@ pub fn watch(handle: tauri::AppHandle) {
         }
     });
 
-    fn started(handle: &tauri::AppHandle, app: &crate::App, name: &'static str) {
-        tracing::info!("a {name} call has started");
+    fn started(
+        handle: &tauri::AppHandle,
+        app: &crate::App,
+        name: &'static str,
+        title: Option<String>,
+    ) {
+        tracing::info!("a {name} call has started: {title:?}");
         let settings = app.settings();
         let mut call = Call {
             app: name,
+            title,
             recording: false,
             notifications_off: false,
         };
         // Noticed even when off: turned on during the call, it is not news.
         let busy = app.recorder.state().is_some();
         if settings.calls.notice && !busy && settings.calls.record {
-            match crate::record_call(app, handle.clone()) {
+            match crate::record_call(app, handle.clone(), call.title.clone()) {
                 Ok(_) => call.recording = true,
                 Err(error) => tracing::warn!("the call could not be recorded: {error}"),
             }
+        }
+        // A recording started by hand and tied, before the call: its title.
+        if busy {
+            name_recording(handle, app, None, call.title.as_deref());
         }
         *app.calls.current.lock().unwrap() = Some(call.clone());
         if !settings.calls.notice || busy {
             return;
         }
+        let what = match &call.title {
+            Some(title) => format!("the {name} call \"{title}\""),
+            None => format!("the {name} call"),
+        };
         let (title, body) = if call.recording {
             (
-                format!("Logbook is recording the {name} call"),
+                format!("Logbook is recording {what}"),
                 "Its transcript, with speakers, is in Logbook's window. \
                  It stops on its own when the call ends."
                     .to_string(),
             )
         } else {
             (
-                format!("{name} call started"),
+                match &call.title {
+                    Some(title) => format!("{name} call started: {title}"),
+                    None => format!("{name} call started"),
+                },
                 "Logbook can transcribe it: press Record in its window. \
                  It stops on its own when the call ends."
                     .to_string(),
@@ -157,6 +299,144 @@ pub fn watch(handle: tauri::AppHandle) {
         };
         let _ = handle.emit("call", Some(call));
         notify(handle, &title, &body);
+    }
+
+    /// The call's name found, or changed, after it started: the pages'
+    /// notice and the tied recording follow it.
+    fn named(handle: &tauri::AppHandle, app: &crate::App, title: Option<String>) {
+        let Some(title) = title else { return };
+        let (call, before) = {
+            let mut current = app.calls.current.lock().unwrap();
+            let Some(call) = current.as_mut() else { return };
+            if call.title.as_deref() == Some(title.as_str()) {
+                return;
+            }
+            let before = call.title.replace(title.clone());
+            (call.clone(), before)
+        };
+        tracing::info!("the {} call is \"{title}\"", call.app);
+        name_recording(handle, app, before.as_deref(), Some(&title));
+        if app.settings().calls.notice {
+            let _ = handle.emit("call", Some(call));
+        }
+    }
+
+    /// The tied recording takes the call's name, unless the person gave it
+    /// a title: its title is empty, or the call's earlier name.
+    fn name_recording(
+        handle: &tauri::AppHandle,
+        app: &crate::App,
+        before: Option<&str>,
+        title: Option<&str>,
+    ) {
+        let Some(title) = title else { return };
+        if !app.calls.tied.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(state) = app.recorder.state() else {
+            return;
+        };
+        if state.title.is_empty() || Some(state.title.as_str()) == before {
+            app.recorder
+                .set_title(handle, state.part, title.to_string());
+        }
+    }
+}
+
+/// What the probe sees at one look: the call app holding an input, and the
+/// call apps' windows (none when not asked for).
+#[cfg(any(target_os = "macos", windows))]
+struct Look {
+    app: Option<&'static str>,
+    windows: Vec<Window>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(id: u64, app: &'static str, title: &str) -> Window {
+        Window {
+            id,
+            app,
+            title: title.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_meeting_s_name_is_before_the_first_bar() {
+        assert_eq!(
+            meeting_name("Weekly sync | Contoso | someone@contoso.com", "Teams").as_deref(),
+            Some("Weekly sync")
+        );
+        assert_eq!(meeting_name("Zoom Meeting", "Zoom"), None);
+        assert_eq!(meeting_name("Microsoft Teams", "Teams"), None);
+        assert_eq!(meeting_name("Teams NRC", "Teams"), None);
+        assert_eq!(meeting_name(" | Contoso", "Teams"), None);
+        assert_eq!(
+            meeting_name("Huddle in #design", "Slack").as_deref(),
+            Some("Huddle in #design")
+        );
+    }
+
+    #[test]
+    fn the_call_s_window_is_one_that_opened_with_it() {
+        let mut namer = Namer::default();
+        let start = Instant::now();
+        let main = window(1, "Teams", "Chat | Someone | Contoso | me@contoso.com");
+        namer.saw(std::slice::from_ref(&main), start);
+
+        // The call starts long after: the main window is not its.
+        let call = start + Duration::from_secs(600);
+        let windows = vec![main.clone()];
+        namer.saw(&windows, call);
+        assert_eq!(namer.name(&windows, "Teams", call), None);
+
+        // Its window opens: named, and renamed with its title.
+        let windows = vec![main.clone(), window(2, "Teams", "Join | Contoso")];
+        namer.saw(&windows, call + EVERY);
+        assert_eq!(namer.name(&windows, "Teams", call).as_deref(), Some("Join"));
+        let windows = vec![main.clone(), window(2, "Teams", "Weekly sync | Contoso")];
+        assert_eq!(
+            namer.name(&windows, "Teams", call).as_deref(),
+            Some("Weekly sync")
+        );
+
+        // Another window that opens later does not take its place.
+        let windows = vec![
+            main.clone(),
+            window(2, "Teams", "Weekly sync | Contoso"),
+            window(3, "Teams", "Weekly sync (compact) | Contoso"),
+        ];
+        namer.saw(&windows, call + EVERY * 2);
+        assert_eq!(
+            namer.name(&windows, "Teams", call).as_deref(),
+            Some("Weekly sync")
+        );
+
+        // A window of another app is never the call's.
+        let mut other = Namer::default();
+        let windows = vec![window(4, "Zoom", "Planning")];
+        other.saw(&windows, call);
+        assert_eq!(other.name(&windows, "Teams", call), None);
+    }
+
+    #[test]
+    fn a_window_opened_just_before_the_microphone_is_the_call_s() {
+        let mut namer = Namer::default();
+        let opened = Instant::now();
+        let windows = vec![window(7, "Zoom", "Design review")];
+        namer.saw(&windows, opened);
+        let call = opened + Duration::from_secs(20);
+        namer.saw(&windows, call);
+        assert_eq!(
+            namer.name(&windows, "Zoom", call).as_deref(),
+            Some("Design review")
+        );
+        // Closed, it is forgotten.
+        namer.saw(&[], call + EVERY);
+        assert!(namer.seen.is_empty());
+        assert_eq!(namer.name(&[], "Zoom", call), None);
     }
 }
 
@@ -250,9 +530,16 @@ fn notify(handle: &tauri::AppHandle, title: &str, body: &str) {
 }
 
 /// macOS: the call apps by the start of their processes' bundle ids
-/// (their helpers hold the microphone: `com.microsoft.teams2.modulehost`).
+/// (their helpers hold the microphone: `com.microsoft.teams2.modulehost`;
+/// the app itself owns the windows: `com.microsoft.teams2`).
 #[cfg(target_os = "macos")]
 mod probe {
+    use std::collections::HashMap;
+
+    use objc2_app_kit::NSRunningApplication;
+
+    use super::{Look, Window};
+
     const APPS: &[(&str, &str)] = &[
         ("com.microsoft.teams", "Teams"),
         ("us.zoom.", "Zoom"),
@@ -263,6 +550,12 @@ mod probe {
         ("net.whatsapp.WhatsApp", "WhatsApp"),
     ];
 
+    fn app_of(bundle: &str) -> Option<&'static str> {
+        APPS.iter()
+            .find(|(id, _)| bundle.starts_with(id))
+            .map(|(_, name)| *name)
+    }
+
     pub struct Probe;
 
     impl Probe {
@@ -270,13 +563,134 @@ mod probe {
             Some(Probe)
         }
 
-        /// The call app holding an input, if one is.
-        pub fn call_app(&self) -> Option<&'static str> {
-            super::coreaudio::input_apps()
-                .into_iter()
-                .find_map(|bundle| APPS.iter().find(|(id, _)| bundle.starts_with(id)))
-                .map(|(_, name)| *name)
+        /// The call app holding an input, if one is, and with `windows`
+        /// the call apps' windows with a title.
+        pub fn look(&self, windows: bool) -> Look {
+            let app = super::coreaudio::input_apps()
+                .iter()
+                .find_map(|bundle| app_of(bundle));
+            let windows = if windows { self.windows() } else { Vec::new() };
+            Look { app, windows }
         }
+
+        /// Each window's owner made a call app by its bundle id, asked once
+        /// per process at each look.
+        fn windows(&self) -> Vec<Window> {
+            let mut apps: HashMap<i32, Option<&'static str>> = HashMap::new();
+            super::quartz::windows()
+                .into_iter()
+                .filter_map(|(id, pid, title)| {
+                    let app = *apps.entry(pid).or_insert_with(|| {
+                        let running =
+                            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+                        app_of(&running.bundleIdentifier()?.to_string())
+                    });
+                    Some(Window {
+                        id: id as u64,
+                        app: app?,
+                        title,
+                    })
+                })
+                .collect()
+        }
+    }
+}
+
+/// The windows of every app, from CoreGraphics' window list, declared
+/// from `CGWindow.h`, `CFArray.h`, `CFDictionary.h`, `CFNumber.h` and
+/// `CFString.h`. Their titles need the Screen Recording permission:
+/// without it they are missing, and those windows are left out.
+#[cfg(target_os = "macos")]
+mod quartz {
+    use std::ffi::{c_char, c_void};
+
+    /// `kCGWindowListOptionAll` and `kCGWindowListExcludeDesktopElements`:
+    /// a meeting's window minimized or on another Space is still listed.
+    const OPTIONS: u32 = 1 << 4;
+    const NULL_WINDOW: u32 = 0;
+    const SINT64: isize = 4;
+    const UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+        static kCGWindowNumber: *const c_void;
+        static kCGWindowOwnerPID: *const c_void;
+        static kCGWindowName: *const c_void;
+        static kCGWindowLayer: *const c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+        fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFNumberGetValue(number: *const c_void, kind: isize, value: *mut c_void) -> u8;
+        fn CFStringGetCString(
+            string: *const c_void,
+            buffer: *mut c_char,
+            size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// A number of a window's dictionary; None if it has none.
+    ///
+    /// SAFETY: `window` is a dictionary of the window list, alive.
+    unsafe fn number(window: *const c_void, key: *const c_void) -> Option<i64> {
+        // SAFETY: as the caller says; the value is not owned (the Get rule).
+        unsafe {
+            let value = CFDictionaryGetValue(window, key);
+            if value.is_null() {
+                return None;
+            }
+            let mut out = 0i64;
+            (CFNumberGetValue(value, SINT64, (&mut out as *mut i64).cast()) != 0).then_some(out)
+        }
+    }
+
+    /// Every ordinary window (layer 0) with a title: its number, its
+    /// owner's pid and its title.
+    pub fn windows() -> Vec<(u32, i32, String)> {
+        let mut out = Vec::new();
+        // SAFETY: the list is owned (the Copy rule) and released here; its
+        // dictionaries and their values live as long as it does.
+        unsafe {
+            let list = CGWindowListCopyWindowInfo(OPTIONS, NULL_WINDOW);
+            if list.is_null() {
+                return out;
+            }
+            for i in 0..CFArrayGetCount(list) {
+                let window = CFArrayGetValueAtIndex(list, i);
+                if number(window, kCGWindowLayer) != Some(0) {
+                    continue;
+                }
+                let (Some(id), Some(pid)) = (
+                    number(window, kCGWindowNumber),
+                    number(window, kCGWindowOwnerPID),
+                ) else {
+                    continue;
+                };
+                let name = CFDictionaryGetValue(window, kCGWindowName);
+                if name.is_null() {
+                    continue;
+                }
+                let mut buffer = [0 as c_char; 1024];
+                if CFStringGetCString(name, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0 {
+                    continue;
+                }
+                // SAFETY: CFStringGetCString wrote a NUL-terminated string.
+                let title = std::ffi::CStr::from_ptr(buffer.as_ptr())
+                    .to_string_lossy()
+                    .into_owned();
+                if !title.trim().is_empty() {
+                    out.push((id as u32, pid as i32, title));
+                }
+            }
+            CFRelease(list);
+        }
+        out
     }
 }
 
@@ -470,12 +884,12 @@ mod coreaudio {
 /// process holding a capture session may be the app's child (new Teams'
 /// WebView2, `msedgewebview2.exe`), so its parents are looked at too, a
 /// few levels up: a browser's pages are children of the browser, never
-/// of a call app.
+/// of a call app. Its windows are the top-level ones of its processes.
 #[cfg(windows)]
 mod probe {
     use std::collections::HashMap;
 
-    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows::Win32::Media::Audio::{
         AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2,
         IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
@@ -487,7 +901,13 @@ mod probe {
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
-    use windows::core::Interface;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible,
+    };
+    use windows::core::{BOOL, Interface};
+
+    use super::{Look, Window};
 
     const APPS: &[(&str, &str)] = &[
         ("ms-teams.exe", "Teams"),
@@ -523,14 +943,26 @@ mod probe {
             }
         }
 
-        /// The call app holding an input, if one is.
-        pub fn call_app(&self) -> Option<&'static str> {
+        /// The call app holding an input, if one is, and with `windows`
+        /// the call apps' windows with a title: one snapshot of the
+        /// processes for both, taken only when either needs it.
+        pub fn look(&self, windows: bool) -> Look {
             let holders = self.input_processes();
-            if holders.is_empty() {
-                return None;
+            if holders.is_empty() && !windows {
+                return Look {
+                    app: None,
+                    windows: Vec::new(),
+                };
             }
             let processes = processes();
-            holders.into_iter().find_map(|pid| app_of(&processes, pid))
+            Look {
+                app: holders.into_iter().find_map(|pid| app_of(&processes, pid)),
+                windows: if windows {
+                    windows_of(&processes)
+                } else {
+                    Vec::new()
+                },
+            }
         }
 
         /// The processes with a capture session active, on any input
@@ -576,6 +1008,51 @@ mod probe {
             }
             pids
         }
+    }
+
+    /// The visible top-level windows with a title whose process is a call
+    /// app, or was started by one.
+    fn windows_of(processes: &HashMap<u32, (u32, String)>) -> Vec<Window> {
+        unsafe extern "system" fn each(window: HWND, all: LPARAM) -> BOOL {
+            // SAFETY: `all` is the Vec EnumWindows was given, alive for its call.
+            unsafe { (*(all.0 as *mut Vec<HWND>)).push(window) };
+            BOOL(1)
+        }
+        let mut all: Vec<HWND> = Vec::new();
+        let mut out = Vec::new();
+        // SAFETY: EnumWindows calls `each` only during this call, with the
+        // pointer to `all`; each window's text is read into a buffer of
+        // its length and the NUL.
+        unsafe {
+            if EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<HWND> as isize)).is_err() {
+                return out;
+            }
+            for window in all {
+                if !IsWindowVisible(window).as_bool() {
+                    continue;
+                }
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                let Some(app) = app_of(processes, pid) else {
+                    continue;
+                };
+                let length = GetWindowTextLengthW(window);
+                if length <= 0 {
+                    continue;
+                }
+                let mut text = vec![0u16; length as usize + 1];
+                let read = GetWindowTextW(window, &mut text).max(0) as usize;
+                let title = String::from_utf16_lossy(&text[..read]);
+                if !title.trim().is_empty() {
+                    out.push(Window {
+                        id: window.0 as usize as u64,
+                        app,
+                        title,
+                    });
+                }
+            }
+        }
+        out
     }
 
     /// Every process: its parent and its executable's name, lowercase.

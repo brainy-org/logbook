@@ -57,9 +57,17 @@ UserNotifications, for the reasons in the earlier record).
 - Rejected, **the session's display name or icon**: apps leave it empty;
   the process is what is reliable.
 
-## Not seen yet
+## Seen, and not yet
 
-Built for the target and its walk up the parents unit-tested, but never
-run on Windows: the executables' names are those the apps are known to
-ship, and which Teams process holds the session is a guess the walk up
-the parents covers.
+The probe ran on Windows 11 (26100), over SSH, with a test program that
+holds the default microphone through WASAPI, copied under call apps'
+names: nothing open and another app (`recorder.exe`) are no call;
+`zoom.exe` is a Zoom call; a `msedgewebview2.exe` started by
+`ms-teams.exe` is a Teams call, through the walk up the parents; and
+none once the microphone is let go. Sessions of a process in the SSH
+session are listed like any other.
+
+Not seen: the app itself on Windows (its watcher, the toast and the stop
+need a desktop session) and a real call app, so the executables' names
+are those the apps are known to ship, and which Teams process holds the
+session is a guess the walk up the parents covers.

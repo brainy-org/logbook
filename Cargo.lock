@@ -2865,6 +2865,7 @@ dependencies = [
  "logbook-client",
  "logbook-engine",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-user-notifications",
  "serde",

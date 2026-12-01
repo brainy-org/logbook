@@ -319,7 +319,9 @@ export function App() {
           className="fixed right-3 bottom-3 z-50 flex w-72 items-start gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg max-sm:inset-x-3 max-sm:w-auto dark:border-neutral-700 dark:bg-neutral-900"
         >
           <div className="min-w-0 flex-1">
-            <p>{call.app} call started.</p>
+            <p>
+              {call.title ? `${call.app} call started: ${call.title}` : `${call.app} call started.`}
+            </p>
             <p className="text-xs text-neutral-500">
               Record it to transcribe it; it stops on its own when the call ends.
             </p>
