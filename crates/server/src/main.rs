@@ -30,8 +30,8 @@ use logbook_engine::mirror::Mirror;
 use logbook_engine::parakeet::Latency;
 use logbook_engine::parakeet::SAMPLE_RATE;
 use logbook_engine::protocol::{
-    AudioIn, ClientMessage, Codec, Fields, FieldsRequest, FinalState, PassProgress, Report,
-    ReportRequest, ServerMessage, Started, Upload,
+    AudioIn, ClientMessage, Codec, Fields, FieldsRequest, FinalState, PassProgress, ReportRequest,
+    ServerMessage, Started, Upload,
 };
 use logbook_engine::recording::{self, Recording};
 use logbook_engine::session::{self, Feed, Input, Resume, Shared};
@@ -466,7 +466,7 @@ async fn write_report(
     })
     .await;
     match written {
-        Ok(Ok(markdown)) => Json(Report { markdown }).into_response(),
+        Ok(Ok(report)) => Json(report).into_response(),
         Ok(Err(error)) => {
             warn!("report failed: {error:#}");
             (StatusCode::BAD_GATEWAY, format!("{error:#}")).into_response()

@@ -78,7 +78,10 @@ taken up again after the restart.
 4. **Name the speakers**: on the meeting's page, click "Speaker 2" to give
    them a name, or pick one of the names their voice is close to. The
    transcript changes, the report is written again with the new names,
-   and the next meetings name them by themselves. With many voices known,
+   and the next meetings name them by themselves. When the meeting itself
+   says who a speaker is ("Luca, can you send the slides?", "I'm Giulia
+   from QA"), the page suggests the name with those words: one click
+   names them. With many voices known,
    choose who is expected before you start. Voices, in the sidebar, lists
    the people known by voice: rename or forget them, see who needs more
    voice.

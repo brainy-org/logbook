@@ -14,12 +14,19 @@
 //! meeting reaches the report. The transcript comes with the speakers'
 //! names the client gave them (the server never sees the client's
 //! voices), so the report names people as the page does.
+//!
+//! With speakers still without a name (`ReportRequest::unnamed`), the
+//! model may add after the report who they are, when the meeting itself
+//! says it: someone called by their name, or saying it. Each comes with
+//! the words that show it, and is kept only if those words are in the
+//! transcript and hold the name (`names`): a suggestion the person accepts
+//! or not, never a rename (docs/decisions/2026-12-01-speakers-named-by-the-meeting.md).
 
 use anyhow::{Context, Result, bail};
 use tracing::info;
 
 use crate::llm::{self, Options};
-use crate::protocol::ReportRequest;
+use crate::protocol::{NameHint, Report, ReportRequest};
 
 /// The longest transcript sent in one request, in characters: some
 /// 90 000 tokens, six to nine hours of speech (a 28-minute meeting was
@@ -100,13 +107,34 @@ order things were said, with the time where the text gives one. Keep:
 Rules:
 - Only what the text says: never invent names, numbers, dates or decisions.
 - Call people as the text does; keep labels such as \"Speaker 2\".
+- When someone labelled like \"Speaker 2\" is called by their name, or says it, note it with \
+the exact words, in quotes.
 - The transcript comes from speech recognition: read misheard words for what they must have been.
 - At most about 1500 words. No preamble, no closing remark.";
 
-/// The report's Markdown, from the model at `options`. Blocks for one
-/// request, or one per part of a long meeting: run it off the async
-/// threads.
-pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> Result<String> {
+/// What the model is asked after the report when speakers have no name;
+/// `{unnamed}` their labels.
+const NAMES: &str =
+    "These speakers have no name yet: {unnamed}. After the report, on lines of its own, add who \
+they are when the meeting itself makes it certain: someone addresses them by their name and \
+they answer, or they say their own name. A guess from the subject, a role or a voice is not \
+certain: leave it out. Write it as a JSON array between <names> and </names>, each item with \
+the speaker's label as given, the name as said, and the exact words of the transcript that \
+show it (one sentence, holding the name):
+<names>
+[{\"label\": \"Speaker 2\", \"name\": \"Luca\", \"quote\": \"Luca, can you send the slides?\"}]
+</names>
+With nobody certain, leave the block out.";
+
+/// The longest quote kept, in characters: one sentence.
+const MAX_QUOTE: usize = 300;
+/// The longest name kept, in words: "Anna Maria De Luca".
+const MAX_NAME_WORDS: usize = 4;
+
+/// The report's Markdown, from the model at `options`, and the names it
+/// found for the speakers without one. Blocks for one request, or one per
+/// part of a long meeting: run it off the async threads.
+pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> Result<Report> {
     if request.transcript.trim().is_empty() {
         bail!("the meeting has no transcript to report on");
     }
@@ -145,7 +173,7 @@ pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> 
         source = shorter;
         round += 1;
     }
-    let user = match &source {
+    let mut user = match &source {
         Source::Transcript(text) => {
             format!(
                 "{}Transcript:\n<transcript>\n{text}\n</transcript>",
@@ -159,12 +187,103 @@ pub fn write(agent: &llm::Agent, options: &Options, request: &ReportRequest) -> 
             header(request)
         ),
     };
+    if !request.unnamed.is_empty() {
+        user.push_str("\n\n");
+        user.push_str(&NAMES.replace("{unnamed}", &request.unnamed.join(", ")));
+    }
     let answer = llm::ask(agent, options, INSTRUCTIONS, user)?;
+    let (answer, found) = split_names(&answer);
     let markdown = clean(&answer);
     if markdown.is_empty() {
         bail!("the model wrote an empty report");
     }
-    Ok(markdown)
+    let names = names(found, request);
+    if !names.is_empty() {
+        info!(
+            names = names.len(),
+            "the meeting names speakers without a name"
+        );
+    }
+    Ok(Report { markdown, names })
+}
+
+/// The answer without its `<names>` block, and the names in it; none
+/// when there is no block or it does not read.
+fn split_names(answer: &str) -> (String, Vec<NameHint>) {
+    let (Some(start), Some(end)) = (answer.rfind("<names>"), answer.rfind("</names>")) else {
+        return (answer.to_string(), Vec::new());
+    };
+    if end < start {
+        return (answer.to_string(), Vec::new());
+    }
+    let inside = answer[start + "<names>".len()..end].trim();
+    let inside = inside
+        .strip_prefix("```json")
+        .or_else(|| inside.strip_prefix("```"))
+        .and_then(|rest| rest.trim_end().strip_suffix("```"))
+        .unwrap_or(inside)
+        .trim();
+    let rest = format!("{}{}", &answer[..start], &answer[end + "</names>".len()..]);
+    (rest, serde_json::from_str(inside).unwrap_or_default())
+}
+
+/// The names to keep: each for a speaker asked about (its label as asked,
+/// a label without its "(Luca?)" too), with a short name its quote holds
+/// as words, and a quote the transcript holds word for word (punctuation,
+/// case and Markdown aside). A speaker given two names, or a name given
+/// to two speakers, keeps none: the meeting did not make it certain.
+fn names(found: Vec<NameHint>, request: &ReportRequest) -> Vec<NameHint> {
+    let transcript = format!(" {} ", words(&request.transcript));
+    let mut kept: Vec<NameHint> = Vec::new();
+    for hint in found {
+        let Some(label) = request
+            .unnamed
+            .iter()
+            .find(|u| **u == hint.label || u.starts_with(&format!("{} (", hint.label)))
+        else {
+            continue;
+        };
+        let name = hint.name.trim().to_string();
+        let said = words(&name);
+        let quote = words(&hint.quote);
+        if said.is_empty()
+            || said.split(' ').count() > MAX_NAME_WORDS
+            || hint.quote.chars().count() > MAX_QUOTE
+            || !format!(" {quote} ").contains(&format!(" {said} "))
+            || !transcript.contains(&format!(" {quote} "))
+        {
+            continue;
+        }
+        kept.push(NameHint {
+            label: label.clone(),
+            name,
+            quote: hint.quote.trim().to_string(),
+        });
+    }
+    let doubtful = |h: &NameHint| {
+        kept.iter().any(|o| {
+            (o.label == h.label && words(&o.name) != words(&h.name))
+                || (o.label != h.label && words(&o.name) == words(&h.name))
+        })
+    };
+    let mut out: Vec<NameHint> = Vec::new();
+    for hint in kept.iter().filter(|h| !doubtful(h)) {
+        if !out.iter().any(|o| o.label == hint.label) {
+            out.push(hint.clone());
+        }
+    }
+    out
+}
+
+/// `text` as its words: lowercase, letters and digits only, one space
+/// between words. The transcript's Markdown escapes (`\*`) and headings
+/// fall away with the punctuation.
+fn words(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What the report is written from: the transcript, or notes of its parts.
@@ -342,11 +461,14 @@ mod tests {
             title: "Weekly".into(),
             notes: "- budget".into(),
             transcript: "**Luca** · 00:04\n\nIl budget è approvato.".into(),
+            unnamed: Vec::new(),
         };
         let report = write(&llm::agent(&options), &options, &request).unwrap();
-        assert_eq!(report, "## Summary\nDone.");
+        assert_eq!(report.markdown, "## Summary\nDone.");
+        assert!(report.names.is_empty());
         let sent = server.join().unwrap();
         assert!(sent[0].contains("- budget"));
+        assert!(!sent[0].contains("<names>"));
         assert!(sent[0].contains("Il budget"));
         let empty = ReportRequest {
             transcript: " ".into(),
@@ -374,14 +496,107 @@ mod tests {
             title: "Offsite".into(),
             notes: "- hiring".into(),
             transcript,
+            unnamed: Vec::new(),
         };
         let report = write(&llm::agent(&options), &options, &request).unwrap();
-        assert_eq!(report, "## Summary\nLong.");
+        assert_eq!(report.markdown, "## Summary\nLong.");
         let sent = server.join().unwrap();
         assert!(sent[0].contains("Part 1 of 5") && sent[0].contains("- hiring"));
         assert!(sent[4].contains("Part 5 of 5"));
         assert!(sent[5].contains("## Part 5 of 5") && sent[5].contains("- Luca spoke."));
         assert!(!sent[5].contains("parola"));
+    }
+
+    fn hint(label: &str, name: &str, quote: &str) -> NameHint {
+        NameHint {
+            label: label.into(),
+            name: name.into(),
+            quote: quote.into(),
+        }
+    }
+
+    #[test]
+    fn names_come_after_the_report_and_only_when_asked() {
+        let (options, server) = model(1, |_| {
+            "## Riepilogo\nFatto.\n\n<names>\n[{\"label\": \"Speaker 2\", \"name\": \"Luca\", \
+             \"quote\": \"Luca, ci mandi le slide?\"}]\n</names>"
+                .into()
+        });
+        let request = ReportRequest {
+            title: String::new(),
+            notes: String::new(),
+            transcript:
+                "**Marco** · 00:04\n\nLuca, ci mandi le slide?\n\n**Speaker 2** · 00:06\n\nSì."
+                    .into(),
+            unnamed: vec!["Speaker 2".into()],
+        };
+        let report = write(&llm::agent(&options), &options, &request).unwrap();
+        assert_eq!(report.markdown, "## Riepilogo\nFatto.");
+        assert_eq!(
+            report.names,
+            [hint("Speaker 2", "Luca", "Luca, ci mandi le slide?")]
+        );
+        let sent = server.join().unwrap();
+        assert!(sent[0].contains("These speakers have no name yet: Speaker 2."));
+    }
+
+    #[test]
+    fn a_name_is_kept_only_where_the_transcript_says_it() {
+        let request = ReportRequest {
+            title: String::new(),
+            notes: String::new(),
+            transcript: "**Marco** · 00:04\n\nCiao Anna, ti sento? \\*Luca\\* ha le slide.\n\n\
+                         **Speaker 2** · 00:06\n\nSono Giulia Neri, buongiorno."
+                .into(),
+            unnamed: vec!["Speaker 2 (Paola?)".into(), "Speaker 3".into()],
+        };
+        let kept = |found: Vec<NameHint>| names(found, &request);
+        // As said, punctuation and case aside; a label without its question.
+        assert_eq!(
+            kept(vec![hint("Speaker 2", "Giulia Neri", "sono giulia neri")]),
+            [hint(
+                "Speaker 2 (Paola?)",
+                "Giulia Neri",
+                "sono giulia neri"
+            )]
+        );
+        // Words not in the transcript, a name not in its quote, a speaker
+        // not asked about, a name too long: none.
+        assert!(kept(vec![hint("Speaker 3", "Anna", "Anna, sei d'accordo?")]).is_empty());
+        assert!(kept(vec![hint("Speaker 3", "Paolo", "Ciao Anna, ti sento?")]).is_empty());
+        assert!(kept(vec![hint("Marco", "Anna", "Ciao Anna, ti sento?")]).is_empty());
+        assert!(kept(vec![hint("Speaker 3", "Ann", "Ciao Anna, ti sento?")]).is_empty());
+        assert!(kept(vec![hint("Speaker 3", "a b c d e", "Ciao Anna, ti sento?")]).is_empty());
+        // Escaped Markdown in the transcript reads as its words.
+        assert_eq!(
+            kept(vec![hint("Speaker 3", "Luca", "Luca ha le slide")]).len(),
+            1
+        );
+        // Two names for one speaker, or one name for two: none of them.
+        assert!(
+            kept(vec![
+                hint("Speaker 3", "Anna", "Ciao Anna, ti sento?"),
+                hint("Speaker 3", "Luca", "Luca ha le slide"),
+            ])
+            .is_empty()
+        );
+        assert!(
+            kept(vec![
+                hint("Speaker 2", "Anna", "Ciao Anna, ti sento?"),
+                hint("Speaker 3", "Anna", "Ciao Anna, ti sento?"),
+            ])
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_names_block_that_does_not_read_is_dropped_with_its_names() {
+        let (rest, names) = split_names("## Summary\nOk.\n<names>\nnot json\n</names>");
+        assert_eq!(clean(&rest), "## Summary\nOk.");
+        assert!(names.is_empty());
+        let (rest, names) = split_names("## Summary\nOk.");
+        assert_eq!(rest, "## Summary\nOk.");
+        assert!(names.is_empty());
     }
 
     #[test]

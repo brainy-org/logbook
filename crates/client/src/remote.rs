@@ -831,8 +831,10 @@ pub async fn check_token(server: &Server) -> Result<()> {
     Ok(())
 }
 
-/// The meeting's report, written by the server's model (`POST /reports`).
-pub async fn report(server: &Server, request: &ReportRequest) -> Result<String> {
+/// The meeting's report, written by the server's model (`POST /reports`),
+/// with the names it found for speakers without one (none from an older
+/// server).
+pub async fn report(server: &Server, request: &ReportRequest) -> Result<Report> {
     let url = format!("{}/reports", server.http);
     let response = server
         .authorized(http()?.post(&url))
@@ -851,8 +853,7 @@ pub async fn report(server: &Server, request: &ReportRequest) -> Result<String> 
             text.trim()
         );
     }
-    let report: Report = response.json().await?;
-    Ok(report.markdown)
+    Ok(response.json().await?)
 }
 
 /// The fields of the meeting's row in brainy, filled by the server's

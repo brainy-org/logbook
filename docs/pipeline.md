@@ -246,6 +246,23 @@ never sees the client's voices, so the client sends the Markdown
 it only with `--llm-url` or `--llm-provider claude|codex`; without a server the client asks the model
 itself (`LOGBOOK_LLM_URL` or `LOGBOOK_LLM_PROVIDER`, the app's settings).
 
+With speakers still without a name (`unnamed`: the labels no voice
+named, "Speaker 3 (Luca?)" included), the model is also asked, in the
+same request, who they are when the meeting makes it certain: someone
+addressed by their name who answers, or someone saying it. It answers
+after the report with a `<names>` block of label, name and the words that
+show it, which `split_names` takes out of the Markdown. A name is kept
+(`names`) only if its label is one asked about, the name is at most four
+words and is among the words of its quote, and the quote is in the
+transcript word for word (punctuation, case and Markdown escapes aside);
+a speaker given two names, or a name given to two speakers, keeps none.
+On a long meeting the notes of each part keep, in quotes, the words
+where a labelled speaker is named. The client keeps them with the
+meeting as suggestions (`Kept::name_hints`, without the names its
+speakers already have); the person names the speaker from them, which
+saves the voice as any rename, or says no. Never a rename by itself
+(`docs/decisions/2026-12-01-speakers-named-by-the-meeting.md`).
+
 ## Fields
 
 A meeting written under a parent page is a row of its year's collection

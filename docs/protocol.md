@@ -177,11 +177,15 @@ the client moves its times by where it started
   most and at each new phase, from the finalizer's thread, never per
   sample. Missing for a live session's pass and from a server older than
   it: the client shows the pass without how far.
-- `POST /reports`, JSON `{"title":"…","notes":"…","transcript":"…"}`
-  (`title` and `notes` optional): the meeting's report by the
-  server's model (docs/pipeline.md, "Report"). `transcript` is the final
-  transcript as the client writes it, Markdown with the speakers' names.
-  Answers `200 {"markdown":"…"}`; `501` on a server without a model
+- `POST /reports`, JSON `{"title":"…","notes":"…","transcript":"…",
+  "unnamed":["Speaker 2"]}` (`title`, `notes` and `unnamed` optional):
+  the meeting's report by the server's model (docs/pipeline.md,
+  "Report"). `transcript` is the final transcript as the client writes
+  it, Markdown with the speakers' names; `unnamed` the labels of the
+  speakers without a name. Answers `200 {"markdown":"…","names":[{"label":
+  "Speaker 2","name":"Luca","quote":"Luca, can you send the slides?"}]}`
+  (`names` left out when there are none, and from a server older than
+  them: the client then suggests none); `501` on a server without a model
   (`--llm-url`, `--llm-provider`); `502` with the reason when the model fails. At most
   64 MB (a long meeting is reported in steps, one request to the model
   each, and holds its place for all of them); as many at once as

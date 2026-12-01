@@ -156,6 +156,17 @@ impl Writer {
     }
 
     /// The label of a channel's speaker, once it has spoken.
+    /// The labels of the speakers a voice could name but none did: "Speaker
+    /// 2", "Room 1", "Speaker 3 (Luca?)" (a name not sure). Not the person
+    /// recording, nor "Unknown speaker", which no voice stands for.
+    pub fn unnamed(&self) -> Vec<String> {
+        self.names
+            .iter()
+            .filter(|((_, s), n)| s.is_some() && !self.known.contains(n))
+            .map(|(_, n)| n.clone())
+            .collect()
+    }
+
     pub fn label(&self, channel: &str, speaker: Option<u32>) -> Option<&str> {
         self.names
             .iter()
@@ -314,6 +325,22 @@ mod tests {
         let none = Library::default();
         let parts = w.body(&utterances[..2], &[], &none) + &w.body(&utterances[2..], &[], &none);
         assert!(md.trim_end().ends_with(parts.trim_end()));
+    }
+
+    #[test]
+    fn the_speakers_without_a_name_are_those_a_voice_could_name() {
+        let utterances = vec![
+            u("mic", None, 1.0, "Buongiorno."),
+            u("system", None, 2.0, "Si sente?"),
+            u("system", Some(0), 3.0, "Ciao."),
+            u("system", Some(1), 4.0, "Eccomi."),
+        ];
+        let mut w = Writer::new("Marco", 0.0);
+        w.body(&utterances, &[], &Library::default());
+        // Not the person recording, nor the voice no speaker stands for.
+        assert_eq!(w.unnamed(), ["Speaker 1", "Speaker 2"]);
+        w.rename("Speaker 1", "Luca");
+        assert_eq!(w.unnamed(), ["Speaker 2"]);
     }
 
     #[test]

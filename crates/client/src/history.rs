@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, Months};
-use logbook_engine::protocol::Utterance;
+use logbook_engine::protocol::{NameHint, Utterance};
 use serde::{Deserialize, Serialize};
 
 use crate::brainy::Page;
@@ -58,6 +58,10 @@ pub struct Kept {
     /// 3339: what is left is its title, notes, report and page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired: Option<String>,
+    /// Names the meeting gives to speakers without one, suggested until
+    /// the person names them or says no (engine report.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub name_hints: Vec<NameHint>,
 }
 
 /// A kept meeting as the list shows it, kept beside it (`<id>.summary`).
@@ -231,6 +235,7 @@ pub fn expire(data: &Path, months: u32, now: DateTime<FixedOffset>) -> Result<Ve
         }
         let mut kept = load(data, &summary.id)?;
         kept.utterances.clear();
+        kept.name_hints.clear();
         kept.expired = Some(now.to_rfc3339());
         voices::forget_meeting(data, &kept.id)?;
         match std::fs::remove_dir_all(images(data, &kept.id)?) {
@@ -337,6 +342,7 @@ mod tests {
             report_blocks: Vec::new(),
             report_error: None,
             expired: None,
+            name_hints: Vec::new(),
         };
         save(&data, &kept).unwrap();
         let listed = list(&data).unwrap();
@@ -394,6 +400,7 @@ mod tests {
             report_blocks: Vec::new(),
             report_error: None,
             expired: None,
+            name_hints: Vec::new(),
         }
     }
 

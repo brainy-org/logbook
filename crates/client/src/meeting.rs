@@ -15,8 +15,8 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Datelike, FixedOffset, Local};
 use logbook_engine::fields;
 use logbook_engine::protocol::{
-    ChannelConfig, Field, FieldsRequest, PassPhase, PassProgress, ReportRequest, SpeakerVoice,
-    Utterance,
+    ChannelConfig, Field, FieldsRequest, NameHint, PassPhase, PassProgress, Report, ReportRequest,
+    SpeakerVoice, Utterance,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -114,8 +114,8 @@ impl Backend {
     }
 
     /// The meeting's report: by the server's model, or here by the one
-    /// configured.
-    pub async fn report(&self, request: ReportRequest) -> Result<String> {
+    /// configured; with the names the meeting gives to speakers without one.
+    pub async fn report(&self, request: ReportRequest) -> Result<Report> {
         match self {
             Backend::Server(server) => remote::report(server, &request).await,
             #[cfg(feature = "local")]
@@ -728,6 +728,7 @@ pub async fn finish(
         report_blocks: Vec::new(),
         report_error: None,
         expired: None,
+        name_hints: Vec::new(),
     };
     let saved = pending.meeting.publish.clone();
     // Not asked again of a meeting finished again (`report.md`).
@@ -736,13 +737,18 @@ pub async fn finish(
         info!("writing the report…");
         steps.tell(Step::Report);
     }
+    // A report kept by a meeting finished again lost its names: they are
+    // only suggestions.
     let report = match (saved.report, kept_report) {
         (false, _) => None,
-        (true, Some(markdown)) => Some(Ok(markdown)),
+        (true, Some(markdown)) => Some(Ok(Report {
+            markdown,
+            names: Vec::new(),
+        })),
         (true, None) => Some(report_markdown(backend, &kept_meeting).await),
     };
-    if let Some(Ok(markdown)) = &report
-        && let Err(error) = pending.save_report(markdown)
+    if let Some(Ok(report)) = &report
+        && let Err(error) = pending.save_report(&report.markdown)
     {
         warn!("the report was not kept: {error:#}");
     }
@@ -785,11 +791,12 @@ pub async fn finish(
     }
     let page_brainy = page_brainy.filter(|_| kept_meeting.page.is_some());
     match report {
-        Some(Ok(markdown)) => {
+        Some(Ok(report)) => {
+            kept_meeting.name_hints = name_hints(&kept_meeting, report.names);
             put_report(
                 page_brainy.as_ref(),
                 &mut kept_meeting,
-                markdown,
+                report.markdown,
                 &pending.dir,
             )
             .await
@@ -857,7 +864,8 @@ pub async fn write_report(
     images: &Path,
 ) {
     match report_markdown(backend, kept).await {
-        Ok(markdown) => {
+        Ok(Report { markdown, names }) => {
+            kept.name_hints = name_hints(kept, names);
             put_report(brainy, kept, markdown.clone(), images).await;
             if let Some(b) = brainy
                 && kept.report_error.is_none()
@@ -873,17 +881,32 @@ pub async fn write_report(
 }
 
 /// The report the model writes of `kept`, with the screenshots of its
-/// notes it left out.
-async fn report_markdown(backend: &Backend, kept: &history::Kept) -> Result<String> {
+/// notes it left out, and the names it found for its speakers without one.
+async fn report_markdown(backend: &Backend, kept: &history::Kept) -> Result<Report> {
     let request = ReportRequest {
         title: kept.title.clone(),
         notes: kept.notes.clone(),
         transcript: kept.transcript(),
+        unnamed: kept.writer.unnamed(),
     };
-    Ok(shots::with_missing(
-        &backend.report(request).await?,
-        &kept.notes,
-    ))
+    let report = backend.report(request).await?;
+    Ok(Report {
+        markdown: shots::with_missing(&report.markdown, &kept.notes),
+        names: report.names,
+    })
+}
+
+/// The names to suggest for `kept`'s speakers: those still without a name,
+/// with a name no speaker of the meeting has yet (the engine checked the
+/// rest: report.rs).
+fn name_hints(kept: &history::Kept, names: Vec<NameHint>) -> Vec<NameHint> {
+    let unnamed = kept.writer.unnamed();
+    let speakers = kept.writer.speakers();
+    names
+        .into_iter()
+        .filter(|h| unnamed.contains(&h.label))
+        .filter(|h| !speakers.iter().any(|s| s.2.eq_ignore_ascii_case(&h.name)))
+        .collect()
 }
 
 /// The report on the page, in place of the last one, and in `kept`.
@@ -972,6 +995,15 @@ pub struct Renamed {
     pub page_blocks: usize,
 }
 
+/// Drops the name suggested for speaker `label` of kept meeting `id`: the
+/// person said it is not theirs.
+pub fn dismiss_name_hint(data: &Path, id: &str, label: &str) -> Result<history::Kept> {
+    let mut kept = history::load(data, id)?;
+    kept.name_hints.retain(|h| h.label != label);
+    history::save(data, &kept)?;
+    Ok(kept)
+}
+
 /// Renames the speaker labelled `from` in kept meeting `id`: in the
 /// history, in its page (with `brainy`), and saves its voice under `to`
 /// when the meeting's voices are still kept and it spoke long enough.
@@ -994,6 +1026,9 @@ pub async fn rename_speaker(
     if !kept.writer.rename(from, to) {
         bail!("no speaker of this meeting is {from}");
     }
+    // Its suggestion answered, and the name no one else's to take.
+    kept.name_hints
+        .retain(|h| h.label != from && !h.name.eq_ignore_ascii_case(to));
     let (mut enrolled, mut voice_error, mut voice_doubt) = (None, None, None);
     match voices::name(data, id, from, to, false) {
         Ok(e) => enrolled = Some(e),
@@ -1513,7 +1548,52 @@ mod tests {
             report_blocks: Vec::new(),
             report_error: None,
             expired: None,
+            name_hints: Vec::new(),
         }
+    }
+
+    #[test]
+    fn names_are_suggested_for_speakers_still_without_one() {
+        let mut writer = crate::transcript::Writer::new("Marco", 0.0);
+        writer.body(
+            &[said("system", Some(0), 1.0), said("system", Some(1), 2.0)],
+            &[],
+            &crate::voices::Library::default(),
+        );
+        writer.rename("Speaker 2", "Anna");
+        let kept = history::Kept {
+            id: "20261201-090000".into(),
+            title: "Weekly".into(),
+            started: "2026-12-01T09:00:00+01:00".into(),
+            duration_s: 2.0,
+            page: None,
+            writer,
+            utterances: Vec::new(),
+            warnings: Vec::new(),
+            notes: String::new(),
+            report: None,
+            report_blocks: Vec::new(),
+            report_error: None,
+            expired: None,
+            name_hints: Vec::new(),
+        };
+        let hint = |label: &str, name: &str| NameHint {
+            label: label.into(),
+            name: name.into(),
+            quote: format!("{name}, ci sei?"),
+        };
+        // A speaker named already, or a name another speaker has: neither.
+        assert_eq!(
+            name_hints(
+                &kept,
+                vec![
+                    hint("Speaker 1", "Luca"),
+                    hint("Anna", "Giulia"),
+                    hint("Speaker 1", "anna")
+                ]
+            ),
+            [hint("Speaker 1", "Luca")]
+        );
     }
 
     #[tokio::test]
@@ -1624,6 +1704,7 @@ mod tests {
             report_blocks: Vec::new(),
             report_error: None,
             expired: None,
+            name_hints: Vec::new(),
         };
         history::save(&data, &kept).unwrap();
         let renamed = rename_meeting(&data, &kept.id, "  Budget review ", None)

@@ -5,7 +5,7 @@
 // offered, and the report is written again with the new names a few
 // seconds after the last rename (or on leaving the meeting).
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ExternalLink, RefreshCw, Send, Trash2, UserRound } from 'lucide-react';
+import { ExternalLink, RefreshCw, Send, Trash2, UserRound, X } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api, clock, duration, type MeetingView } from '../lib/api.js';
 import { Markdown } from './Markdown.js';
@@ -224,6 +224,20 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
             onError={setError}
           />
 
+          <NameHints
+            meeting={meeting}
+            busy={writing || sending}
+            onRenamed={(m, message, doubtedName) => {
+              setMeeting(m);
+              setNotice(message);
+              setDoubted(doubtedName);
+              onChanged();
+              if (m.report) rewriteSoon(m.id);
+            }}
+            onChanged={setMeeting}
+            onError={setError}
+          />
+
           {notice && (
             <p className="mt-3 rounded-md bg-accent/10 px-3 py-2 text-sm text-neutral-700 dark:text-neutral-200">
               {notice}{' '}
@@ -391,20 +405,8 @@ function Speakers({
     setSaving(true);
     onError(null);
     try {
-      const { renamed, meeting: m } = await api.renameSpeaker(meeting.id, editing, name.trim());
-      const voice = renamed.enrolled
-        ? `Their voice is saved: the next meetings name ${renamed.enrolled.name} by themselves` +
-          (renamed.enrolled.seconds < 30
-            ? ' (from little speech: naming them again in another meeting helps).'
-            : '.')
-        : renamed.voice_doubt
-          ? `Their voice is not saved: ${renamed.voice_doubt}.`
-          : `Their voice is not saved (${renamed.voice_error}).`;
-      onRenamed(
-        m,
-        `${editing} is now ${name.trim()}. ${voice}`,
-        renamed.voice_doubt ? name.trim() : null,
-      );
+      const done = await renameSpeaker(meeting.id, editing, name.trim());
+      onRenamed(done.meeting, done.message, done.doubted);
       setEditing(null);
     } catch (err) {
       onError(String(err));
@@ -513,6 +515,103 @@ function Speakers({
           </button>
         ),
       )}
+    </div>
+  );
+}
+
+/**
+ * Names speaker `from` of meeting `id` `to`, and what to tell of it: whether
+ * their voice was saved for the next meetings, and the name whose voice was
+ * not saved because it may not be theirs.
+ */
+async function renameSpeaker(id: string, from: string, to: string) {
+  const { renamed, meeting } = await api.renameSpeaker(id, from, to);
+  const voice = renamed.enrolled
+    ? `Their voice is saved: the next meetings name ${renamed.enrolled.name} by themselves` +
+      (renamed.enrolled.seconds < 30
+        ? ' (from little speech: naming them again in another meeting helps).'
+        : '.')
+    : renamed.voice_doubt
+      ? `Their voice is not saved: ${renamed.voice_doubt}.`
+      : `Their voice is not saved (${renamed.voice_error}).`;
+  return {
+    meeting,
+    message: `${from} is now ${to}. ${voice}`,
+    doubted: renamed.voice_doubt ? to : null,
+  };
+}
+
+/**
+ * The names the meeting itself gives to speakers without one, each with the
+ * words that show it: a suggestion, never applied alone. Yes names the
+ * speaker as a rename does (their voice saved too); No drops it.
+ */
+function NameHints({
+  meeting,
+  busy,
+  onRenamed,
+  onChanged,
+  onError,
+}: {
+  meeting: MeetingView;
+  busy: boolean;
+  onRenamed: (m: MeetingView, message: string, doubted: string | null) => void;
+  onChanged: (m: MeetingView) => void;
+  onError: (e: string | null) => void;
+}) {
+  const [saving, setSaving] = useState<string | null>(null);
+  if (meeting.expired || meeting.nameHints.length === 0) return null;
+  const answer = async (label: string, yes: () => Promise<void>) => {
+    setSaving(label);
+    onError(null);
+    try {
+      await yes();
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setSaving(null);
+    }
+  };
+  return (
+    <div className="mt-3 space-y-2">
+      {meeting.nameHints.map((h) => (
+        <div
+          key={h.label}
+          className="flex items-start gap-3 rounded-md border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800"
+        >
+          <p className="min-w-0 flex-1">
+            <span className="font-medium">{h.label}</span> may be{' '}
+            <span className="font-medium">{h.name}</span>
+            <span className={`block text-xs ${mutedTextClass}`}>“{h.quote}”</span>
+          </p>
+          <button
+            type="button"
+            disabled={busy || saving !== null}
+            onClick={() =>
+              void answer(h.label, async () => {
+                const done = await renameSpeaker(meeting.id, h.label, h.name);
+                onRenamed(done.meeting, done.message, done.doubted);
+              })
+            }
+            className={secondaryButtonSmClass}
+          >
+            Name them {h.name}
+          </button>
+          <button
+            type="button"
+            title="Not them"
+            disabled={busy || saving !== null}
+            onClick={() =>
+              void answer(h.label, async () =>
+                onChanged(await api.dismissNameHint(meeting.id, h.label)),
+              )
+            }
+            className="rounded-md px-1.5 py-1 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

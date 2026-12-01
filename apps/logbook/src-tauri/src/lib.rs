@@ -502,6 +502,8 @@ struct MeetingView {
     turns: Vec<Turn>,
     /// When its transcript was removed (`history::expire`).
     expired: Option<String>,
+    /// Names the meeting gives to speakers without one (engine report.rs).
+    name_hints: Vec<logbook_engine::protocol::NameHint>,
 }
 
 #[derive(Serialize)]
@@ -576,6 +578,7 @@ fn view(kept: history::Kept) -> MeetingView {
         report_error: kept.report_error,
         warnings: kept.warnings,
         expired: kept.expired,
+        name_hints: kept.name_hints,
     }
 }
 
@@ -611,6 +614,14 @@ async fn rename_speaker(
         .map_err(text)?;
     let meeting = history::load(&app.data, &id).map(view).map_err(text)?;
     Ok(RenameView { renamed, meeting })
+}
+
+/// Drops the name the meeting suggested for speaker `label`: not theirs.
+#[tauri::command]
+fn dismiss_name_hint(app: State<App>, id: String, label: String) -> Answer<MeetingView> {
+    meeting::dismiss_name_hint(&app.data, &id, &label)
+        .map(view)
+        .map_err(text)
 }
 
 /// Saves the voice of speaker `name` of kept meeting `id` under its name
@@ -967,6 +978,7 @@ pub fn run() {
             list_meetings,
             get_meeting,
             rename_speaker,
+            dismiss_name_hint,
             rename_meeting,
             save_voice,
             speaker_candidates,

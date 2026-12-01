@@ -194,6 +194,8 @@ export interface MeetingView {
   }[];
   /** When its transcript and screenshots were removed from this computer (RFC 3339). */
   expired: string | null;
+  /** Names the meeting itself gives to speakers without one: suggestions, with the words that show it. */
+  nameHints: { label: string; name: string; quote: string }[];
 }
 
 export interface Outcome {
@@ -290,6 +292,8 @@ export const api = {
   renameSpeaker: (id: string, from: string, to: string) =>
     invoke<{ renamed: Renamed; meeting: MeetingView }>('rename_speaker', { id, from, to }),
   /** The voice of speaker `name` saved under that name although it was doubted. */
+  dismissNameHint: (id: string, label: string) =>
+    invoke<MeetingView>('dismiss_name_hint', { id, label }),
   saveVoice: (id: string, name: string) =>
     invoke<{ name: string; seconds: number; prints: number }>('save_voice', { id, name }),
   /** The names a speaker could be, likeliest first, from the voices known by name. */

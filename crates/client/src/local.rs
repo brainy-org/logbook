@@ -20,7 +20,7 @@ use logbook_engine::finals::Finals;
 use logbook_engine::llm;
 use logbook_engine::mirror::{Fetching, Mirror};
 use logbook_engine::protocol::{
-    ChannelConfig, FieldsRequest, FinalState, PassProgress, ReportRequest, SpeakerVoice,
+    ChannelConfig, FieldsRequest, FinalState, PassProgress, Report, ReportRequest, SpeakerVoice,
 };
 use logbook_engine::session::{self, Feed, Resume, Shared};
 use logbook_engine::{Engine, Options, batcher, fields, report};
@@ -134,7 +134,7 @@ impl Local {
     }
 
     /// The meeting's report by the language model of `Config`.
-    pub async fn report(&self, request: ReportRequest) -> Result<String> {
+    pub async fn report(&self, request: ReportRequest) -> Result<Report> {
         let options = self
             .config
             .model()

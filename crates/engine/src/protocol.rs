@@ -211,12 +211,33 @@ pub struct ReportRequest {
     #[serde(default)]
     pub notes: String,
     pub transcript: String,
+    /// The labels of the speakers without a name ("Speaker 2", "Speaker 3
+    /// (Luca?)"): the model may say who they are when the meeting makes it
+    /// certain (`Report::names`). Missing from an older client: none asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unnamed: Vec<String>,
 }
 
-/// `POST /reports` answers with the report as Markdown.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// `POST /reports` answers with the report as Markdown, and the names the
+/// meeting gives to speakers of `ReportRequest::unnamed`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Report {
     pub markdown: String,
+    /// Missing from an older server: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<NameHint>,
+}
+
+/// A speaker without a name named by the meeting itself: called by it, or
+/// saying it. Only ever a suggestion the person accepts or not; its quote
+/// is in the transcript, word for word, and holds the name (report.rs).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct NameHint {
+    /// As in `ReportRequest::unnamed`.
+    pub label: String,
+    pub name: String,
+    /// The transcript's words that show it.
+    pub quote: String,
 }
 
 /// `POST /fields`: the fields of the meeting's row in a brainy collection,
