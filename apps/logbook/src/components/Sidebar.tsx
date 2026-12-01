@@ -4,7 +4,9 @@
 // click opens the system's menu (Rename, Delete); Backspace or Delete on its row
 // deletes it too, undone from the app's notice (App.tsx). Rename turns the
 // row into a field: Enter or leaving it saves (`rename_meeting`: the brainy
-// page too), Escape gives it up.
+// page too), Escape gives it up. The latest `SHOWN` meetings are listed,
+// the earlier ones a page at a time: hundreds of rows cost the window
+// at each refresh what nobody scrolls to.
 import { useState, type MouseEvent } from 'react';
 import { MessageCircleQuestion, Plus, Settings, Users } from 'lucide-react';
 import { LogicalPosition } from '@tauri-apps/api/dpi';
@@ -38,6 +40,9 @@ const row =
   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-200/60 dark:hover:bg-neutral-800';
 const active = 'bg-neutral-200/80 dark:bg-neutral-800';
 
+/** The meetings listed before "Show earlier meetings", and how many more it shows. */
+const SHOWN = 100;
+
 /** The meeting's menu, the system's own; none on Android (its page renames and deletes it). */
 async function openMenu(e: MouseEvent, onRename: () => void, onDelete: () => void) {
   e.preventDefault();
@@ -54,8 +59,9 @@ async function openMenu(e: MouseEvent, onRename: () => void, onDelete: () => voi
 export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, onRenamed }: Props) {
   // The meeting whose row is a field.
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [shown, setShown] = useState(SHOWN);
   const groups: { day: string; meetings: MeetingSummary[] }[] = [];
-  for (const m of meetings) {
+  for (const m of meetings.slice(0, shown)) {
     const d = day(new Date(m.started));
     const last = groups[groups.length - 1];
     if (last && last.day === d) last.meetings.push(m);
@@ -159,6 +165,15 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
             })}
           </section>
         ))}
+        {meetings.length > shown && (
+          <button
+            type="button"
+            onClick={() => setShown((n) => n + SHOWN)}
+            className="w-full px-2 py-2 text-left text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+          >
+            Show {Math.min(SHOWN, meetings.length - shown)} earlier meetings
+          </button>
+        )}
       </nav>
       <div className="border-t border-neutral-200 p-2 dark:border-neutral-800">
         <button

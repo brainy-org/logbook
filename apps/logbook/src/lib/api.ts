@@ -18,10 +18,12 @@ export interface Settings {
     headphones: boolean;
     micGainAuto: boolean;
   };
-  /** Calls noticed as they start (macOS): told, and recorded at once with `record`. */
+  /** Calls noticed as they start (macOS, Windows): told, and recorded at once with `record`. */
   calls: { notice: boolean; record: boolean };
   brainy: { enabled: boolean; url: string; parent: string };
   model: { report: boolean; provider: LlmProvider; url: string; name: string };
+  /** After how many months a meeting on a brainy page keeps only its report here; 0: never. */
+  meetings: { keepMonths: number };
 }
 
 export interface SettingsView {
@@ -170,6 +172,8 @@ export interface MeetingSummary {
   duration_s: number;
   speakers: string[];
   page: string | null;
+  /** Its transcript removed from this computer: its report is on its page. */
+  expired: boolean;
 }
 
 export interface MeetingView {
@@ -188,6 +192,8 @@ export interface MeetingView {
     start: number;
     phrases: { start: number; end: number; text: string }[];
   }[];
+  /** When its transcript and screenshots were removed from this computer (RFC 3339). */
+  expired: string | null;
 }
 
 export interface Outcome {

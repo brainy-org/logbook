@@ -564,6 +564,25 @@ export function SettingsPage({
             )}
           </Section>
 
+          <Section title="Meetings on this computer">
+            <Field
+              label="Keep transcripts"
+              help={`A meeting's transcript lives only on ${here}: its brainy page holds the report and the screenshots. Past this time a meeting on a brainy page keeps its title, notes, report and link here, and its speakers can no longer be renamed nor its report written again. A meeting on no page keeps everything.`}
+            >
+              <select
+                value={s.meetings.keepMonths}
+                onChange={(e) => update((n) => (n.meetings.keepMonths = Number(e.target.value)))}
+                className={`${fieldClass} w-full`}
+              >
+                {KEEP_MONTHS.map(([months, label]) => (
+                  <option key={months} value={months}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </Section>
+
           <Section title="Voices known by name">
             <div className="flex items-center justify-between gap-3">
               <p className={`text-sm ${mutedTextClass}`}>
@@ -628,6 +647,15 @@ export function SettingsPage({
     </div>
   );
 }
+
+/** The choices of `meetings.keepMonths`: 0 keeps them for ever. */
+const KEEP_MONTHS: [number, string][] = [
+  [3, '3 months'],
+  [6, '6 months'],
+  [12, '1 year'],
+  [24, '2 years'],
+  [0, 'Forever'],
+];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (

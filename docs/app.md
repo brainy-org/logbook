@@ -91,6 +91,26 @@ builds for Android, as a recorder for a server ("Android" below).
   `purge_meeting` when the notice goes, and the whole trash at the app's
   next start (`history::empty_trash`): a delete is never left half done
   by the app closing during the undo. The brainy page stays.
+- **The list reads summaries, never the meetings** (client
+  history.rs): each kept meeting has `<id>.summary` beside it (title,
+  start, length, speakers, page, expired), written after the meeting by
+  `history::save`, moved with it to the trash and back. One missing
+  (meetings kept before), unreadable or older than its meeting is made
+  again from the meeting by `list`, once. Reading every meeting instead
+  is 85 KB a meeting at each refresh of the list: 40 MB after a year.
+  The sidebar lists the latest 100 (`SHOWN`), the earlier ones 100 at a
+  time.
+- **A meeting on a brainy page loses its transcript here after the
+  settings' months** (`meetings.keepMonths`, 12 by default, 0 never):
+  `expire_meetings` runs `history::expire` at start and every 6 h. It
+  clears the utterances, removes the screenshots and the voices kept to
+  be named, and sets `expired`; title, notes, report and link stay. The
+  meeting's page then says so, hides "Write it again", and its speakers
+  cannot be named (`ensure_transcript` refuses both in the commands
+  too). The notes' screenshots are gone with the folder: the notes show
+  their lines without images. A meeting on no page never expires: the
+  transcript is its only copy
+  (`docs/decisions/2026-12-01-kept-meetings-expire.md`).
 - **A kept meeting is renamed from its page or from the list** (the
   title in place; Rename in the system's menu on a right click turns the
   row into a field, Sidebar.tsx): both call `rename_meeting`, which

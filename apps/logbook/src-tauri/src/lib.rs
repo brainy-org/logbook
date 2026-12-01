@@ -500,6 +500,8 @@ struct MeetingView {
     warnings: Vec<String>,
     speakers: Vec<Speaker>,
     turns: Vec<Turn>,
+    /// When its transcript was removed (`history::expire`).
+    expired: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -573,6 +575,7 @@ fn view(kept: history::Kept) -> MeetingView {
         report: kept.report,
         report_error: kept.report_error,
         warnings: kept.warnings,
+        expired: kept.expired,
     }
 }
 
@@ -634,6 +637,7 @@ async fn write_report(app: State<'_, App>, id: String) -> Answer<MeetingView> {
     let settings = app.settings();
     let backend = app.backend(&settings)?;
     let mut kept = history::load(&app.data, &id).map_err(text)?;
+    kept.ensure_transcript().map_err(text)?;
     let brainy = match &kept.page {
         Some(_) => Some(settings.credentials().any(None).map_err(text)?),
         None => None,
@@ -835,6 +839,31 @@ fn data_folder(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> 
     }
 }
 
+/// Removes the transcripts of the meetings past the settings' time
+/// (`history::expire`): at start, then every few hours for an app left
+/// running for weeks, on a thread of its own. It reads the summaries only.
+fn expire_meetings(handle: AppHandle) {
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+    std::thread::spawn(move || {
+        loop {
+            let app = handle.state::<App>();
+            let months = app.settings().meetings.keep_months;
+            match history::expire_now(&app.data, months) {
+                Ok(ids) if !ids.is_empty() => {
+                    tracing::info!(
+                        "{} meetings older than {months} months kept their report only here",
+                        ids.len()
+                    );
+                    let _ = handle.emit("meetings-changed", ());
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!("could not expire old meetings: {error:#}"),
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let logs = Logs::install();
@@ -903,6 +932,7 @@ pub fn run() {
             // What a meeting left pending at the last run needs: the
             // server, or the models here, and brainy.
             app.finisher.start(&app.handle);
+            expire_meetings(app.handle.clone());
             #[cfg(any(target_os = "macos", windows))]
             calls::watch(app.handle.clone());
             #[cfg(not(target_os = "android"))]

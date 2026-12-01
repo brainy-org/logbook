@@ -71,7 +71,10 @@ taken up again after the restart.
    follow. The meeting stays in the list on the left; one ended with
    brainy off can be sent later. Its title can still be changed, on its
    page or with Rename on a right click in the list, and the brainy page
-   takes it.
+   takes it. The transcript stays only on this computer, for a year
+   by default (Settings → Meetings on this computer); after that a
+   meeting on a brainy page keeps its report and link here, and its page
+   in brainy is where its report and screenshots are.
 4. **Name the speakers**: on the meeting's page, click "Speaker 2" to give
    them a name, or pick one of the names their voice is close to. The
    transcript changes, the report is written again with the new names,

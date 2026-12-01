@@ -44,7 +44,7 @@ crates/client/   the client, a library the CLI and the app share: the audio (aud
                  (transcript.rs), the report as a page in brainy (brainy.rs: never
                  the transcript), questions about past meetings answered from the
                  pages brainy finds by the person's own model (ask.rs), speakers
-                 named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs) and the
+                 named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs: listed by their summaries, transcripts expired after the settings' months) and the
                  screenshots in their notes (shots.rs); a
                  recording cut into meetings at a long pause or a meeting's length
                  (series.rs: every channel cut at one sample)

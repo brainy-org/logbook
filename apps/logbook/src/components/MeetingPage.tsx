@@ -284,10 +284,23 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
             ))}
           </nav>
 
+          {meeting.expired && (
+            <p
+              className={`mt-3 rounded-md bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-800/60 ${mutedTextClass}`}
+            >
+              Its transcript and screenshots were removed from this computer on{' '}
+              {new Date(meeting.expired).toLocaleDateString(undefined, { dateStyle: 'long' })}, as
+              the settings ask. The report and the screenshots are on its brainy page.
+            </p>
+          )}
+
           {tab === 'report' && (
             <section>
               {meeting.report ? (
-                <Markdown text={meeting.report} shots={`meetings/${meeting.id}`} />
+                <Markdown
+                  text={meeting.report}
+                  shots={meeting.expired ? undefined : `meetings/${meeting.id}`}
+                />
               ) : (
                 <p className={`text-sm ${mutedTextClass}`}>
                   {meeting.reportError
@@ -295,17 +308,19 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
                     : 'No report was asked for this meeting.'}
                 </p>
               )}
-              <button
-                type="button"
-                disabled={writing || sending}
-                onClick={() => void rewrite()}
-                className={`${secondaryButtonSmClass} mt-6`}
-              >
-                <span className="flex items-center gap-1.5">
-                  <RefreshCw className={`size-3.5 ${writing ? 'animate-spin' : ''}`} />
-                  {writing ? 'Writing…' : meeting.report ? 'Write it again' : 'Write the report'}
-                </span>
-              </button>
+              {!meeting.expired && (
+                <button
+                  type="button"
+                  disabled={writing || sending}
+                  onClick={() => void rewrite()}
+                  className={`${secondaryButtonSmClass} mt-6`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <RefreshCw className={`size-3.5 ${writing ? 'animate-spin' : ''}`} />
+                    {writing ? 'Writing…' : meeting.report ? 'Write it again' : 'Write the report'}
+                  </span>
+                </button>
+              )}
             </section>
           )}
           {tab === 'notes' && (
@@ -484,8 +499,8 @@ function Speakers({
           <button
             key={s.label}
             type="button"
-            disabled={!s.nameable}
-            title={s.nameable ? `Give ${s.label} a name` : undefined}
+            disabled={!s.nameable || meeting.expired !== null}
+            title={s.nameable && meeting.expired === null ? `Give ${s.label} a name` : undefined}
             onClick={() => {
               setEditing(s.label);
               // "Speaker 3 (Luca?)" offers Luca.
@@ -615,6 +630,9 @@ const PAUSE_S = 30;
  * per turn: renaming speakers there reads its turn headings as they are.
  */
 function Transcript({ meeting }: { meeting: MeetingView }) {
+  if (meeting.expired) {
+    return <p className={`text-sm ${mutedTextClass}`}>Removed from this computer.</p>;
+  }
   if (meeting.turns.length === 0) {
     return <p className={`text-sm ${mutedTextClass}`}>Nothing was said.</p>;
   }

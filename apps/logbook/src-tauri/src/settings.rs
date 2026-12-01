@@ -33,10 +33,26 @@ pub struct Settings {
     /// The person behind the microphone.
     pub me: String,
     pub audio: AudioSettings,
-    /// Calls noticed as they start (calls.rs, macOS only).
+    /// Calls noticed as they start (calls.rs, macOS and Windows).
     pub calls: CallSettings,
     pub brainy: BrainySettings,
     pub model: ModelSettings,
+    /// The meetings kept on this computer (client history.rs).
+    pub meetings: MeetingSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MeetingSettings {
+    /// After how many months a meeting on a brainy page loses its
+    /// transcript and screenshots here (`history::expire`); 0: never.
+    pub keep_months: u32,
+}
+
+impl Default for MeetingSettings {
+    fn default() -> Self {
+        Self { keep_months: 12 }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +154,7 @@ impl Default for Settings {
             calls: CallSettings::default(),
             brainy: BrainySettings::default(),
             model: ModelSettings::default(),
+            meetings: MeetingSettings::default(),
         }
     }
 }

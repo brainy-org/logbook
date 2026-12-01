@@ -727,6 +727,7 @@ pub async fn finish(
         report: None,
         report_blocks: Vec::new(),
         report_error: None,
+        expired: None,
     };
     let saved = pending.meeting.publish.clone();
     // Not asked again of a meeting finished again (`report.md`).
@@ -986,6 +987,7 @@ pub async fn rename_speaker(
         bail!("the name is empty");
     }
     let mut kept = history::load(data, id)?;
+    kept.ensure_transcript()?;
     if kept.writer.speakers().iter().any(|s| s.2 == to) {
         bail!("another speaker of this meeting is already {to}");
     }
@@ -1510,6 +1512,7 @@ mod tests {
             report: None,
             report_blocks: Vec::new(),
             report_error: None,
+            expired: None,
         }
     }
 
@@ -1620,6 +1623,7 @@ mod tests {
             report: None,
             report_blocks: Vec::new(),
             report_error: None,
+            expired: None,
         };
         history::save(&data, &kept).unwrap();
         let renamed = rename_meeting(&data, &kept.id, "  Budget review ", None)
