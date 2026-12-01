@@ -9,7 +9,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { Check, ChevronRight, Laptop, Server } from 'lucide-react';
-import { android, macos } from '../lib/platform.js';
+import { android, macos, windows } from '../lib/platform.js';
 import {
   api,
   type Devices,
@@ -331,13 +331,13 @@ export function SettingsPage({
             />
           </Section>
 
-          {macos && (
+          {(macos || windows) && (
             <Section title="Calls">
               <Toggle
                 checked={s.calls.notice}
                 onChange={(v) => update((n) => (n.calls.notice = v))}
                 label="Notice when a call starts"
-                help="When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. Calls in a browser are not noticed. Needs macOS 14.4."
+                help={`When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. A meeting started by hand in the Call mode also stops when the call ends, and is finished as by Stop. Calls in a browser are not noticed.${macos ? ' Needs macOS 14.4.' : ''}`}
               />
               {s.calls.notice && (
                 <Toggle

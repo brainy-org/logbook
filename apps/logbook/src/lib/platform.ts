@@ -3,5 +3,6 @@
 // WebView names Android in its user agent.
 export const android = /Android/i.test(navigator.userAgent);
 
-// macOS: the only one that notices calls (src-tauri calls.rs).
+// macOS and Windows: the ones that notice calls (src-tauri calls.rs).
 export const macos = /Macintosh/i.test(navigator.userAgent);
+export const windows = /Windows/i.test(navigator.userAgent);

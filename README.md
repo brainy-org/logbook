@@ -54,11 +54,13 @@ taken up again after the restart.
 1. **Say what the meeting is**: a call, people in the room, or a room on a
    call. The app records the call's audio as its own channel and tells
    apart the voices around the computer when there are several; it
-   remembers the choice. On macOS it can also notice a call that starts
-   (Teams, Zoom, Webex, Slack, Discord or WhatsApp opening the
-   microphone; macOS 14.4 or later, not calls in a browser): a
-   notification offers to record it, or it is recorded at once, and the
-   recording stops when the call ends.
+   remembers the choice. On macOS and Windows it can also notice a call
+   that starts (Teams, Zoom, Webex, Slack, Discord or WhatsApp opening
+   the microphone; macOS 14.4 or later, not calls in a browser): a
+   notification offers to record it, or it is recorded at once. When the
+   call ends the recording stops and the meeting is finished (transcript,
+   report, brainy page), also when it was started by hand in the Call
+   mode.
 2. **Write your notes** while the live transcript runs beside them. ⌘⇧1
    (Ctrl+Shift+1), from any app, or the Screen button, puts a screenshot of
    the screen under the pointer in the notes; ⌘⇧2 or Area, a part of the

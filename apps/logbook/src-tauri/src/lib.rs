@@ -55,7 +55,7 @@ struct App {
     models: Arc<Mutex<Option<local::Status>>>,
     /// Pending meetings finished again until the server and brainy answer.
     finisher: Finisher,
-    /// The call going on, noticed on macOS (calls.rs).
+    /// The call going on, noticed on macOS and Windows (calls.rs).
     calls: Calls,
     handle: AppHandle,
     logs: Logs,
@@ -355,7 +355,13 @@ fn start_meeting(
     let title = title
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
-    start(&app, handle, &settings, title, expected)
+    let state = start(&app, handle, &settings, title, expected)?;
+    // A meeting that is only the call ends with it, whether the call is
+    // going on or starts later (calls.rs); in the room it goes on after.
+    if mode == Mode::Call && settings.calls.notice {
+        app.calls.tie();
+    }
+    Ok(state)
 }
 
 fn start(
@@ -848,6 +854,9 @@ pub fn run() {
         });
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_recording::init());
+    // The toasts of the calls noticed (calls.rs); macOS has its own.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -893,7 +902,7 @@ pub fn run() {
             // What a meeting left pending at the last run needs: the
             // server, or the models here, and brainy.
             app.finisher.start(&app.handle);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             calls::watch(app.handle.clone());
             #[cfg(not(target_os = "android"))]
             {
