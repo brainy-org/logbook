@@ -32,7 +32,10 @@ joins the audio after the window).
   place. With Logbook started after the app every window is first seen at
   once: their ids order them (on macOS window numbers grow; on Windows
   handles do not, and the main window may be taken; the report's model
-  then has a view's name to make a title of).
+  then has a view's name to make a title of). Windows open at Logbook's
+  first look are never "opened with the call": installed and started a
+  minute before a call, it took Teams' main window ("Chat | <person>"),
+  the oldest of those all first seen at once.
 
 ## Why the model makes the title, not a rule on the title's parts
 
@@ -55,6 +58,9 @@ until the app changes its titles, and differs by app and language.
   shown is the title.
 - A person's title is never replaced: the call's name goes beside it
   (`call`), never in it, and the model is not asked for a title then.
+  The title field shows the call's name as its text, to be edited (a
+  placeholder cannot be: the first try showed the name and let nobody
+  change it); a title left equal to the call's name is still the call's.
 
 ## Rejected
 

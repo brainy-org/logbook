@@ -735,12 +735,18 @@ pub async fn finish(
         name_hints: Vec::new(),
     };
     let saved = pending.meeting.publish.clone();
-    // The call's name, for a meeting the person gave no title.
+    // The call's name, for a meeting the person gave no title: none, or
+    // the call's name as the field showed it, left as it was.
     let call = saved
         .call
         .clone()
         .filter(|c| !c.trim().is_empty())
-        .filter(|_| saved.title.as_deref().is_none_or(|t| t.trim().is_empty()));
+        .filter(|c| {
+            saved
+                .title
+                .as_deref()
+                .is_none_or(|t| t.trim().is_empty() || t.trim() == c.trim())
+        });
     // Not asked again of a meeting finished again (`report.md`).
     let kept_report = pending.report();
     if saved.report {

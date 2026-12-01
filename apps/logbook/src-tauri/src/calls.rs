@@ -150,6 +150,9 @@ fn call_name(title: &str, app: &str, others: &[&str]) -> Option<String> {
 /// screen left open for minutes): the latest of the app's windows with a
 /// name other than the oldest, which is the app's main one; it is chosen
 /// again at each look, and gives way to a window that opens with the call.
+/// The windows open at the first look are of an unknown age (Logbook
+/// started after them, maybe a minute before the call): never taken as
+/// opened with the call, only as the latest; their ids order them.
 #[derive(Default)]
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Namer {
@@ -157,6 +160,8 @@ struct Namer {
     seen: HashMap<u64, Instant>,
     /// The window that opened with the call.
     chosen: Option<u64>,
+    /// The first look with windows: what it saw was open before.
+    first: Option<Instant>,
 }
 
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
@@ -164,6 +169,9 @@ impl Namer {
     /// The windows open now: those closed are forgotten, so what it keeps
     /// is bounded by the windows open, never by the time the app runs.
     fn saw(&mut self, windows: &[Window], now: Instant) {
+        if self.first.is_none() && !windows.is_empty() {
+            self.first = Some(now);
+        }
         self.seen
             .retain(|id, _| windows.iter().any(|w| w.id == *id));
         for window in windows {
@@ -193,7 +201,8 @@ impl Namer {
             .collect();
         named.sort_by_key(|(seen, id, _)| (*seen, *id));
         let from = since.checked_sub(OPENED_BEFORE).unwrap_or(since);
-        if let Some((_, id, name)) = named.iter().find(|(seen, _, _)| *seen >= from) {
+        let opened = |seen: &Instant| *seen >= from && Some(*seen) != self.first;
+        if let Some((_, id, name)) = named.iter().find(|(seen, _, _)| opened(seen)) {
             self.chosen = Some(*id);
             return Some(name.clone());
         }
@@ -466,6 +475,25 @@ mod tests {
     }
 
     #[test]
+    fn windows_open_before_logbook_did_not_open_with_the_call() {
+        // Logbook starts a minute before the call, Teams' windows open.
+        let mut namer = Namer::default();
+        let start = Instant::now();
+        let windows = vec![
+            window(30786, "Teams", MAIN),
+            window(32109, "Teams", MEETING),
+            window(30787, "Teams", "Teams NRC"),
+        ];
+        namer.saw(&windows, start);
+        let call = start + Duration::from_secs(50);
+        namer.saw(&windows, call);
+        assert_eq!(
+            namer.name(&windows, "Teams", call).as_deref(),
+            Some("Partecipazione alla riunione | BCService: sessione AI assisted")
+        );
+    }
+
+    #[test]
     fn a_meeting_window_open_for_minutes_before_the_call_is_the_call_s() {
         let mut namer = Namer::default();
         let start = Instant::now();
@@ -497,7 +525,10 @@ mod tests {
     #[test]
     fn a_window_opened_just_before_the_microphone_is_the_call_s() {
         let mut namer = Namer::default();
-        let opened = Instant::now();
+        // Logbook's first look, before the meeting.
+        let start = Instant::now();
+        namer.saw(&[window(1, "Teams", MAIN)], start);
+        let opened = start + EVERY;
         let windows = vec![window(7, "Zoom", "Design review")];
         namer.saw(&windows, opened);
         let call = opened + Duration::from_secs(20);

@@ -60,6 +60,10 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
   const part = state.part;
   // The title as typed: sent as the notes are, with this meeting's number.
   const [title, setTitle] = useState(state.title);
+  // Until the person types, an empty title shows the call's name, as text
+  // to edit, not a placeholder: it is theirs once changed.
+  const [typed, setTyped] = useState(state.title !== '');
+  const shownTitle = typed || title ? title : (state.call ?? '');
   const titleTimer = useRef<number | undefined>(undefined);
   const unsentTitle = useRef<string | undefined>(undefined);
   // The notes as the app has them: the state's events do not carry them
@@ -100,6 +104,7 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
     [],
   );
   const editTitle = (text: string) => {
+    setTyped(true);
     setTitle(text);
     unsentTitle.current = text;
     window.clearTimeout(titleTimer.current);
@@ -194,18 +199,18 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
         </header>
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col overflow-y-auto px-10 pb-28 max-sm:px-4">
           <input
-            value={title}
+            value={shownTitle}
             onChange={(e) => editTitle(e.target.value)}
             onBlur={() => void sendTitle()}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
             }}
             disabled={state.phase === 'finishing'}
-            placeholder={state.call ?? 'Untitled meeting'}
+            placeholder="Untitled meeting"
             aria-label="Title"
             title={
-              state.call && !title
-                ? "The call's name, from its window: with no title of yours, the report makes the meeting's title of it"
+              state.call && !typed && !title
+                ? "The call's name, from its window: unless you change it, the report makes the meeting's title of it"
                 : "The meeting's title: the page in brainy takes it"
             }
             className="w-full bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 disabled:opacity-100"
