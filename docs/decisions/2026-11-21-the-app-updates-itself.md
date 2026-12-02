@@ -40,7 +40,12 @@ for it: the updater downloads without credentials.
   teardown): 0.2.0 installed 0.2.1 and quit without coming back. A
   detached `sh` waits for the old process to be gone, since a second
   instance started earlier hands over to it and quits (single-instance),
-  then runs `open` on the bundle.
+  then for LaunchServices to forget it (`lsappinfo find pid=`, at most
+  10 s), then runs `open -n` on the bundle. LaunchServices hears of the
+  death some 100 ms after the pid is gone: 0.3.4's update to 0.3.5 ran
+  `open` 50 ms after it, which LaunchServices took as reopening the
+  running app, sent to the dead process (`procNotFound`), and nothing
+  started. `-n` never reopens: it starts a new process.
 - **macOS**: the bundle is replaced in place and keeps its code signature
   (the self-signed certificate of `scripts/app.sh cert`), so the
   permissions (microphone, the call's audio) carry over. The download is

@@ -134,7 +134,11 @@ mod desktop {
     /// ends with `parakeet::exit` (lib.rs), which never returns, so the app
     /// quit and nothing came back. A detached shell waits for this process
     /// to be gone (a second instance started before would hand over to it
-    /// and quit: single-instance), then opens the bundle again.
+    /// and quit: single-instance), then for LaunchServices to forget it
+    /// (`lsappinfo`, at most 10 s), then opens the bundle again with `-n`.
+    /// The pid is gone some 100 ms before LaunchServices hears of it: an
+    /// `open` in between is taken as reopening the running app, sent to the
+    /// dead process, and nothing starts (0.3.4 to 0.3.5: `procNotFound`).
     #[cfg(target_os = "macos")]
     fn relaunch(app: &AppHandle) -> Result<()> {
         use anyhow::Context;
@@ -147,7 +151,10 @@ mod desktop {
         Command::new("/bin/sh")
             .args([
                 "-c",
-                r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#,
+                r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+i=0
+while [ "$i" -lt 50 ] && [ -n "$(/usr/bin/lsappinfo find pid="$1")" ]; do sleep 0.2; i=$((i + 1)); done
+exec /usr/bin/open -n "$2""#,
                 "sh",
             ])
             .arg(std::process::id().to_string())
