@@ -381,7 +381,10 @@ export function SettingsPage({
             />
             {s.brainy.enabled && (
               <>
-                <Field label="brainy's address">
+                <Field
+                  label="brainy's address"
+                  help="The address you open brainy at, not its MCP one: https://brainy.example.com, not …/api/mcp."
+                >
                   <input
                     value={s.brainy.url}
                     onChange={(e) => update((n) => (n.brainy.url = e.target.value))}

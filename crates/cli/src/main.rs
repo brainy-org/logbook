@@ -84,7 +84,8 @@ struct Publish {
     /// is printed (implies --final).
     #[arg(long)]
     brainy: bool,
-    /// brainy's address, e.g. https://brainy.example.com.
+    /// brainy's address, e.g. https://brainy.example.com (not its MCP
+    /// endpoint, …/api/mcp: a path after /api is dropped).
     #[arg(long, env = "BRAINY_URL", requires = "brainy")]
     brainy_url: Option<String>,
     /// A personal token of yours (brainy: Settings → Connections), with write access.

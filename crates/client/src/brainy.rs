@@ -223,7 +223,7 @@ struct Uploaded {
 impl Brainy {
     pub fn new(url: &str, token: &str) -> Result<Self> {
         Ok(Self {
-            base: url.trim_end_matches('/').to_string(),
+            base: base_url(url),
             token: token.to_string(),
             http: crate::remote::http_builder().build()?,
         })
@@ -769,6 +769,29 @@ fn is_id(text: &str) -> bool {
 }
 
 /// The page id at the end of a page's address, `…/w/<workspace>/<page>`.
+/// brainy's address from what a person pasted: its MCP endpoint
+/// (`…/api/mcp`), an API path or a page's address (`…/w/<workspace>/<page>`)
+/// are cut back to the address the app is served at.
+pub fn base_url(url: &str) -> String {
+    let url = url.trim().split(['?', '#']).next().unwrap_or_default();
+    let url = url.trim_end_matches('/');
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let path = url[start..].find('/').map_or(url.len(), |i| start + i);
+    let cut = ["/api", "/w"]
+        .iter()
+        .filter_map(|segment| {
+            let at = url[path..].find(&format!("{segment}/")).or_else(|| {
+                url[path..]
+                    .ends_with(segment)
+                    .then(|| url.len() - path - segment.len())
+            })?;
+            Some(path + at)
+        })
+        .min()
+        .unwrap_or(url.len());
+    url[..cut].to_string()
+}
+
 pub fn id_in_url(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next()?;
     let last = path.trim_end_matches('/').rsplit('/').next()?;
@@ -867,6 +890,33 @@ mod tests {
         assert_eq!(split("short", 100), vec!["short"]);
         // No paragraph to cut at, and a character across the limit.
         assert_eq!(split("perché", 6), vec!["perch", "é"]);
+    }
+
+    #[test]
+    fn the_address_is_cut_back_to_brainy_itself() {
+        let base = "https://brainy.example.com";
+        for pasted in [
+            "https://brainy.example.com",
+            "https://brainy.example.com/",
+            " https://brainy.example.com/api/mcp ",
+            "https://brainy.example.com/api/mcp/",
+            "https://brainy.example.com/api",
+            "https://brainy.example.com/api/v1/workspaces?x=1",
+            "https://brainy.example.com/w/abc/def#b",
+        ] {
+            assert_eq!(base_url(pasted), base, "{pasted}");
+        }
+        // A brainy served under a path keeps it; a segment that only
+        // starts with "api" or "w" is not cut.
+        assert_eq!(
+            base_url("https://x.org/brainy/api/mcp"),
+            "https://x.org/brainy"
+        );
+        assert_eq!(base_url("https://x.org/apis"), "https://x.org/apis");
+        assert_eq!(
+            base_url("http://localhost:3000/wiki"),
+            "http://localhost:3000/wiki"
+        );
     }
 
     const ID: &str = "0b5c6a1e-3f2d-4c8b-9a7e-1d2f3a4b5c6d";
