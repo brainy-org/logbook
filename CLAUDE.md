@@ -6,7 +6,8 @@ models itself: the `logbook` CLI and a desktop app (Tauri, which also
 builds for Android as a recorder for a server), both on one client
 library. parakeet.cpp through
 its C API, like brainy-worker, with the same model files. Rust, a cargo
-workspace. A prototype: why it exists and how it is built is in
+workspace. In daily use on real meetings, by colleagues too, on macOS and
+Windows; why it exists and how it is built is in
 `docs/decisions/2026-10-24-live-server-with-pseudo-streaming.md`.
 
 ## Layout

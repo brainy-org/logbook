@@ -21,7 +21,7 @@ Three ways to use it:
 - **`logbook-server`**, which transcribes for clients that cannot, or
   should not, run the models themselves.
 
-A prototype: macOS is used daily, Windows is built but not yet tried.
+In daily use on real meetings, by colleagues too, on macOS and Windows.
 
 ## Install the app
 
