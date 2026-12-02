@@ -100,7 +100,9 @@ In the settings:
 - **What is recorded**: the microphone, the output (the call), headphones
   or not (without them the call is cancelled from the microphone), a quiet
   microphone raised.
-- **brainy**: on or off, its address, your token and the page meetings go
+- **brainy**: on or off, its address, your account (**Sign in with
+  brainy** opens brainy in the browser, where you allow logbook to write
+  pages; on Android, a personal token) and the page meetings go
   under. There each meeting is a row of a table of meetings (the one the
   page shows, or one logbook makes): its date, and the fields the report's
   model fills (project, topics, people, a summary, or the table's own),

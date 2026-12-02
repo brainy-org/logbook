@@ -2,6 +2,7 @@
 // and in the recorder's pill: each step's label and how far it is, and what
 // stopped it (src-tauri finisher.rs, client meeting.rs `Step`).
 import type { Finishing, Step } from './api.js';
+import { android } from './platform.js';
 
 /** The step's label; `local`: the pass runs on this computer. */
 export function stepLabel(step: Step, local: boolean): string {
@@ -76,7 +77,12 @@ export function problemText(
         : { text: 'The server is busy or restarting.' };
     case 'token':
       return brainy
-        ? { text: 'brainy refused your token.', hint: 'Paste a new brainy token in Settings.' }
+        ? {
+            text: 'brainy refused your sign-in.',
+            hint: android
+              ? 'Paste a new brainy token in Settings.'
+              : 'Sign in to brainy again in Settings.',
+          }
         : {
             text: `The server refused ${device}'s token.`,
             hint: "Make a new token on the server's admin page and paste it in Settings.",

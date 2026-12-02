@@ -11,7 +11,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use logbook_client::aec::Gain;
@@ -20,6 +21,7 @@ use logbook_client::audio::{Echo, Source};
 use logbook_client::local;
 use logbook_client::meeting::{Backend, Credentials, Publish};
 use logbook_client::remote::Server;
+use logbook_client::signin::{self, Auth, Grant, Keeper};
 use logbook_engine::llm;
 use serde::{Deserialize, Serialize};
 
@@ -251,11 +253,15 @@ impl Settings {
             .then(|| Server::new(self.server_url.trim()).with_token(Secret::ServerToken.get()))
     }
 
+    /// brainy's address, and the grant signed in to there or else the
+    /// personal token.
     pub fn credentials(&self) -> Credentials {
-        Credentials {
-            url: Some(self.brainy.url.trim().to_string()).filter(|u| !u.is_empty()),
-            token: Secret::BrainyToken.get(),
-        }
+        let url = Some(self.brainy.url.trim().to_string()).filter(|u| !u.is_empty());
+        let auth = url
+            .as_deref()
+            .and_then(signed_in)
+            .or_else(|| Secret::BrainyToken.get().map(Auth::Token));
+        Credentials { url, auth }
     }
 
     /// What happens to a meeting started now, titled `title`.
@@ -268,7 +274,7 @@ impl Settings {
             keep_audio: self.meetings.keep_audio_days > 0,
             brainy: self.brainy.enabled,
             brainy_url: credentials.url,
-            brainy_token: credentials.token,
+            brainy_auth: credentials.auth,
             parent: Some(self.brainy.parent.trim().to_string()).filter(|p| !p.is_empty()),
             title,
             me: Some(self.me.trim().to_string())
@@ -316,14 +322,17 @@ impl Settings {
 #[serde(rename_all = "camelCase")]
 pub struct Secrets {
     pub brainy_token: bool,
+    /// Signed in to the brainy the settings name (`signed_in`).
+    pub brainy_signed_in: bool,
     pub model_key: bool,
     pub server_token: bool,
 }
 
 impl Secrets {
-    pub fn read() -> Self {
+    pub fn read(settings: &Settings) -> Self {
         Self {
             brainy_token: Secret::BrainyToken.get().is_some(),
+            brainy_signed_in: signed_in(&settings.brainy.url).is_some(),
             model_key: Secret::ModelKey.get().is_some(),
             server_token: Secret::ServerToken.get().is_some(),
         }
@@ -342,6 +351,9 @@ impl Secrets {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Secret {
     BrainyToken,
+    /// The grant signed in to in the browser, as JSON (client signin.rs):
+    /// written again each time it is renewed.
+    BrainyGrant,
     ModelKey,
     /// The person's token on logbook-server.
     ServerToken,
@@ -374,6 +386,7 @@ impl Secret {
     fn name(self) -> &'static str {
         match self {
             Secret::BrainyToken => "brainy-token",
+            Secret::BrainyGrant => "brainy-grant",
             Secret::ModelKey => "model-key",
             Secret::ServerToken => "server-token",
         }
@@ -385,7 +398,8 @@ impl Secret {
         if let Some(value) = store.values.get(self.name()) {
             return Some(value.clone());
         }
-        if store.migrated.contains(&self) {
+        // Never in the keychain: newer than the move out of it.
+        if store.migrated.contains(&self) || self == Secret::BrainyGrant {
             return None;
         }
         store.migrated.push(self);
@@ -455,6 +469,95 @@ impl Store {
         std::fs::rename(&tmp, &self.path)
             .with_context(|| format!("could not write {}", self.path.display()))
     }
+}
+
+/// The grant in use, one for the whole app: every page written asks it for
+/// the access token, so it is renewed once at a time; two keepers renewing
+/// one refresh token would end the grant (client signin.rs). With it, the
+/// generation it was made in: a keeper of an earlier sign-in, still held by
+/// a meeting being finished, never writes its grant over the new one.
+static KEEPER: Mutex<Option<(u64, String, Arc<Keeper>)>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The grant signed in to at `url` (brainy's address as the settings name
+/// it), if any: one signed in to another brainy is not used.
+pub fn signed_in(url: &str) -> Option<Auth> {
+    let brainy = logbook_client::brainy::base_url(url);
+    if brainy.is_empty() {
+        return None;
+    }
+    let mut guard = KEEPER.lock().unwrap();
+    if guard.is_none() {
+        let grant: Grant = serde_json::from_str(&Secret::BrainyGrant.get()?).ok()?;
+        *guard = keeper(grant, GENERATION.load(Ordering::SeqCst));
+    }
+    let (_, signed, keeper) = guard.as_ref()?;
+    (*signed == brainy).then(|| Auth::Grant(keeper.clone()))
+}
+
+fn keeper(grant: Grant, generation: u64) -> Option<(u64, String, Arc<Keeper>)> {
+    let brainy = grant.brainy.clone();
+    let on_renew: signin::OnRenew = Arc::new(move |grant: &Grant| {
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let kept = serde_json::to_string(grant)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| Secret::BrainyGrant.set(&json));
+        if let Err(error) = kept {
+            tracing::warn!("could not keep brainy's sign-in: {error:#}");
+        }
+    });
+    match Keeper::new(grant, on_renew) {
+        Ok(keeper) => Some((generation, brainy, keeper)),
+        Err(error) => {
+            tracing::warn!("brainy's sign-in cannot be used: {error:#}");
+            None
+        }
+    }
+}
+
+/// Keeps a new grant, in place of the earlier one (ended in brainy) and of
+/// the personal token: one way into brainy at a time.
+pub async fn sign_in(grant: Grant) -> Result<()> {
+    let earlier = replace(Some(grant))?;
+    if let Some(earlier) = earlier {
+        earlier.revoke().await;
+    }
+    Ok(())
+}
+
+/// Forgets the grant, and ends it in brainy.
+pub async fn sign_out() -> Result<()> {
+    if let Some(earlier) = replace(None)? {
+        earlier.revoke().await;
+    }
+    Ok(())
+}
+
+/// Puts `grant` in place of the one in use, under the lock `signed_in`
+/// takes (or it could load the old one again in between); the old one
+/// comes back to be ended: its keeper's, which holds its latest tokens,
+/// or the one kept when none was made this run.
+fn replace(grant: Option<Grant>) -> Result<Option<Arc<Keeper>>> {
+    let mut guard = KEEPER.lock().unwrap();
+    let earlier = match guard.take() {
+        Some((_, _, keeper)) => Some(keeper),
+        None => Secret::BrainyGrant
+            .get()
+            .and_then(|json| serde_json::from_str::<Grant>(&json).ok())
+            .and_then(|grant| Keeper::new(grant, Arc::new(|_: &Grant| {})).ok()),
+    };
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    match grant {
+        Some(grant) => {
+            Secret::BrainyGrant.set(&serde_json::to_string(&grant)?)?;
+            Secret::BrainyToken.set("")?;
+            *guard = keeper(grant, generation);
+        }
+        None => Secret::BrainyGrant.set("")?,
+    }
+    Ok(earlier)
 }
 
 /// The backend the settings name: the same `Local` while its model

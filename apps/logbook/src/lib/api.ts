@@ -28,17 +28,26 @@ export interface Settings {
 
 export interface SettingsView {
   settings: Settings;
-  secrets: { brainyToken: boolean; modelKey: boolean; serverToken: boolean };
+  secrets: {
+    brainyToken: boolean;
+    /** Signed in to the brainy at the settings' address, in the browser. */
+    brainySignedIn: boolean;
+    modelKey: boolean;
+    serverToken: boolean;
+  };
   data: string;
 }
 
 /**
- * brainy is set up: on, with its address and a token. Without it the
- * pages offer nothing of brainy's (Open in brainy, Send to brainy, Ask).
+ * brainy is set up: on, with its address, and signed in to (or a token).
+ * Without it the pages offer nothing of brainy's (Open in brainy, Send to
+ * brainy, Ask).
  */
 export function brainyConfigured(view: SettingsView): boolean {
   const b = view.settings.brainy;
-  return b.enabled && b.url.trim() !== '' && view.secrets.brainyToken;
+  return (
+    b.enabled && b.url.trim() !== '' && (view.secrets.brainySignedIn || view.secrets.brainyToken)
+  );
 }
 
 /** A page an answer cites as `[n]`: a meeting's page in brainy, or another of its pages. */
@@ -260,6 +269,13 @@ export const api = {
   listDevices: () => invoke<Devices>('list_devices'),
   checkServer: (url: string, token?: string) => invoke<void>('check_server', { url, token }),
   checkBrainy: () => invoke<void>('check_brainy'),
+  /**
+   * Signs in to brainy at the saved address in the browser; resolves once
+   * the browser comes back (or fails, or is cancelled).
+   */
+  brainySignIn: () => invoke<SettingsView>('brainy_sign_in'),
+  brainySignInCancel: () => invoke<void>('brainy_sign_in_cancel'),
+  brainySignOut: () => invoke<SettingsView>('brainy_sign_out'),
   /**
    * The text models of an OpenAI-compatible API; `key` undefined: the one kept.
    * For a CLI, the names it takes, or an error if it is missing or not signed in.

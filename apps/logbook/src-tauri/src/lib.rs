@@ -127,9 +127,10 @@ struct SettingsView {
 
 #[tauri::command]
 fn get_settings(app: State<App>) -> SettingsView {
+    let settings = app.settings();
     SettingsView {
-        settings: app.settings(),
-        secrets: Secrets::read(),
+        secrets: Secrets::read(&settings),
+        settings,
         data: app.data.display().to_string(),
     }
 }
@@ -256,7 +257,61 @@ async fn install_update(handle: AppHandle) -> Answer<()> {
     }
 }
 
-/// Whether brainy answers with the token, and the parent page exists.
+/// The sign-in to brainy under way, if any: dropping it ends the wait.
+static SIGNING_IN: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+
+/// How long the browser has to come back: brainy's code lasts 5 minutes,
+/// signing in to brainy first may take a few more.
+const SIGN_IN_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Signs in to brainy at the saved settings' address: its page opened in
+/// the browser, the answer back on a loopback port, the grant kept in the
+/// secrets in place of the token (client signin.rs). Ends an earlier
+/// sign-in still waiting.
+#[tauri::command]
+async fn brainy_sign_in(app: State<'_, App>) -> Answer<SettingsView> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = app.settings().brainy.url.trim().to_string();
+    if url.is_empty() {
+        return Err("Set brainy's address first".into());
+    }
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    *SIGNING_IN.lock().unwrap() = Some(cancel);
+    let sign_in = logbook_client::signin::SignIn::start(&url, "logbook")
+        .await
+        .map_err(text)?;
+    app.handle
+        .opener()
+        .open_url(&sign_in.address, None::<&str>)
+        .map_err(|e| format!("could not open the browser: {e}"))?;
+    let grant = tokio::select! {
+        grant = sign_in.finish() => grant.map_err(text)?,
+        _ = cancelled => return Err("Signing in was cancelled".into()),
+        _ = tokio::time::sleep(SIGN_IN_WAIT) => return Err("brainy did not answer: try again".into()),
+    };
+    settings::sign_in(grant).await.map_err(text)?;
+    if let Some(window) = app.handle.get_webview_window("main") {
+        let _ = window.set_focus();
+    }
+    // A meeting stopped by a token refused is tried with the grant.
+    app.finisher.start(&app.handle);
+    Ok(get_settings(app))
+}
+
+/// Ends the sign-in waiting for the browser.
+#[tauri::command]
+fn brainy_sign_in_cancel() {
+    SIGNING_IN.lock().unwrap().take();
+}
+
+/// Forgets the grant, and ends it in brainy.
+#[tauri::command]
+async fn brainy_sign_out(app: State<'_, App>) -> Answer<SettingsView> {
+    settings::sign_out().await.map_err(text)?;
+    Ok(get_settings(app))
+}
+
+/// Whether brainy answers with the token (or the grant), and the parent page exists.
 #[tauri::command]
 async fn check_brainy(app: State<'_, App>) -> Answer<()> {
     let settings = app.settings();
@@ -298,7 +353,7 @@ async fn ask_meetings(
     let brainy = settings
         .credentials()
         .any(None)
-        .map_err(|_| "brainy needs its address and a token: set them in Settings".to_string())?;
+        .map_err(|_| "brainy needs its address, and to be signed in to: Settings".to_string())?;
     let options = settings
         .llm()
         .ok_or("Set a language model in Settings, under the report: it answers the questions")?;
@@ -717,7 +772,7 @@ async fn send_to_brainy(app: State<'_, App>, id: String) -> Answer<MeetingView> 
     let brainy = settings
         .credentials()
         .any(None)
-        .map_err(|_| "brainy needs its address and a token: set them in Settings".to_string())?;
+        .map_err(|_| "brainy needs its address, and to be signed in to: Settings".to_string())?;
     let parent = Some(settings.brainy.parent.trim()).filter(|p| !p.is_empty());
     let backend = app.backend(&settings)?;
     let kept = meeting::send_to_brainy(&backend, &app.data, &id, &brainy, parent)
@@ -1017,6 +1072,9 @@ pub fn run() {
             list_devices,
             check_server,
             check_brainy,
+            brainy_sign_in,
+            brainy_sign_in_cancel,
+            brainy_sign_out,
             list_models,
             update_state,
             check_update,

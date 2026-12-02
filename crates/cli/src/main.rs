@@ -21,6 +21,7 @@ use clap::{Parser, Subcommand};
 use logbook_client::meeting::{self, Backend, Credentials, Outcome, Step};
 use logbook_client::remote::{self, Server};
 use logbook_client::series::{self, Limits};
+use logbook_client::signin::Auth;
 use logbook_client::{aec, audio, finishing, local, voices};
 use logbook_engine::protocol::{ChannelConfig, Codec, Utterance};
 
@@ -124,7 +125,7 @@ impl Publish {
             keep_audio: false,
             brainy: self.brainy,
             brainy_url: self.brainy_url.clone(),
-            brainy_token: self.brainy_token.clone(),
+            brainy_auth: self.brainy_token.clone().map(Auth::Token),
             parent: self.parent.clone(),
             title: self.title.clone(),
             me: self.me.clone(),
@@ -405,7 +406,7 @@ async fn run(cli: Cli) -> Result<()> {
         } => {
             let brainy = Credentials {
                 url: brainy_url,
-                token: brainy_token,
+                auth: brainy_token.map(Auth::Token),
             };
             let summary = finishing::finish_all(
                 server,

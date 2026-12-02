@@ -1,7 +1,8 @@
-//! The meeting's report as a page in brainy, through its REST API (`/api/v1`, a
-//! personal token: brainy's apps/server/docs/mcp.md, "REST API"). The page
-//! is written by the person's own token, so it lands only where they can
-//! write; logbook-server never holds brainy credentials.
+//! The meeting's report as a page in brainy, through its REST API (`/api/v1`,
+//! a personal token or a grant the person signed in to (signin.rs): brainy's
+//! apps/server/docs/mcp.md, "REST API"). The page is written as the person,
+//! so it lands only where they can write; logbook-server never holds brainy
+//! credentials.
 
 use std::path::Path;
 
@@ -13,6 +14,7 @@ use serde_json::json;
 
 use crate::finishing::HttpStatus;
 use crate::shots::{self, Piece};
+pub use crate::signin::Auth;
 use crate::transcript::escape;
 
 /// brainy refuses Markdown longer than 200 000 characters in one call
@@ -21,7 +23,7 @@ const PART: usize = 150_000;
 
 pub struct Brainy {
     base: String,
-    token: String,
+    auth: Auth,
     http: reqwest::Client,
 }
 
@@ -221,12 +223,39 @@ struct Uploaded {
 }
 
 impl Brainy {
-    pub fn new(url: &str, token: &str) -> Result<Self> {
+    pub fn new(url: &str, auth: Auth) -> Result<Self> {
         Ok(Self {
             base: base_url(url),
-            token: token.to_string(),
+            auth,
             http: crate::remote::http_builder().build()?,
         })
+    }
+
+    /// Sends the request `build` makes with the bearer token; once more
+    /// with a renewed one when brainy refuses a grant's (401): its access
+    /// token may have expired early, or another process renewed it.
+    async fn authorized(
+        &self,
+        build: impl Fn() -> reqwest::RequestBuilder,
+        url: &str,
+    ) -> Result<reqwest::Response> {
+        let bearer = self.auth.bearer().await?;
+        let response = build()
+            .bearer_auth(&bearer)
+            .send()
+            .await
+            .with_context(|| format!("could not reach {url}"))?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(response);
+        }
+        match self.auth.refreshed(&bearer).await? {
+            Some(fresh) => build()
+                .bearer_auth(&fresh)
+                .send()
+                .await
+                .with_context(|| format!("could not reach {url}")),
+            None => Ok(response),
+        }
     }
 
     /// Whether brainy answers and the token opens it: its workspaces read.
@@ -250,12 +279,8 @@ impl Brainy {
         let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.base), &params)
             .with_context(|| format!("{} is not an address", self.base))?;
         let response = self
-            .http
-            .get(url.clone())
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .with_context(|| format!("could not reach {url}"))?;
+            .authorized(|| self.http.get(url.clone()), url.as_str())
+            .await?;
         answer(response, &Method::GET, path).await
     }
 
@@ -264,13 +289,7 @@ impl Brainy {
     pub async fn fetch_page(&self, page: &str) -> Result<String> {
         let path = format!("/api/v1/pages/{page}");
         let url = format!("{}{path}", self.base);
-        let response = self
-            .http
-            .get(&url)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .with_context(|| format!("could not reach {url}"))?;
+        let response = self.authorized(|| self.http.get(&url), &url).await?;
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
@@ -686,17 +705,15 @@ impl Brainy {
         body: &serde_json::Value,
     ) -> Result<T> {
         let url = format!("{}{path}", self.base);
-        let mut request = self
-            .http
-            .request(method.clone(), &url)
-            .bearer_auth(&self.token);
-        if !body.is_null() {
-            request = request.json(body);
-        }
-        let response = request
-            .send()
-            .await
-            .with_context(|| format!("could not reach {url}"))?;
+        let build = || {
+            let request = self.http.request(method.clone(), &url);
+            if body.is_null() {
+                request
+            } else {
+                request.json(body)
+            }
+        };
+        let response = self.authorized(build, &url).await?;
         answer(response, &method, path).await
     }
 }

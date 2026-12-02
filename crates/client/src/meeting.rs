@@ -22,7 +22,7 @@ use serde::Serialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::brainy::{self, Brainy, Collection, Page};
+use crate::brainy::{self, Auth, Brainy, Collection, Page};
 use crate::finishing::{self, Transient};
 #[cfg(feature = "local")]
 use crate::local;
@@ -157,7 +157,9 @@ pub struct Publish {
     /// without one), never the transcript.
     pub brainy: bool,
     pub brainy_url: Option<String>,
-    pub brainy_token: Option<String>,
+    /// A personal token, or a grant signed in to (signin.rs): never saved
+    /// with a pending meeting.
+    pub brainy_auth: Option<Auth>,
     /// The page the meeting goes under: its address, id or path of titles.
     pub parent: Option<String>,
     pub title: Option<String>,
@@ -198,17 +200,17 @@ impl Publish {
     pub fn credentials(&self) -> Credentials {
         Credentials {
             url: self.brainy_url.clone(),
-            token: self.brainy_token.clone(),
+            auth: self.brainy_auth.clone(),
         }
     }
 }
 
-/// The brainy address and token given now; the address falls back to the
-/// one saved with the meeting, the token is never saved.
+/// The brainy address and token (or grant) given now; the address falls
+/// back to the one saved with the meeting, the token is never saved.
 #[derive(Clone, Debug, Default)]
 pub struct Credentials {
     pub url: Option<String>,
-    pub token: Option<String>,
+    pub auth: Option<Auth>,
 }
 
 impl Credentials {
@@ -227,11 +229,11 @@ impl Credentials {
             .as_deref()
             .or(saved)
             .context("brainy needs its address (BRAINY_URL)")?;
-        let token = self
-            .token
-            .as_deref()
-            .context("brainy needs a token (BRAINY_TOKEN)")?;
-        Brainy::new(url, token)
+        let auth = self
+            .auth
+            .clone()
+            .context("brainy needs a token (BRAINY_TOKEN), or to be signed in to")?;
+        Brainy::new(url, auth)
     }
 }
 

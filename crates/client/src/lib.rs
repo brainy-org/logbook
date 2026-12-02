@@ -3,7 +3,8 @@
 //! (remote.rs) or in this process (local.rs), the meeting from its first
 //! sample to its page (meeting.rs): kept until published (pending.rs) and
 //! finished later if it could not be then (finishing.rs),
-//! written as Markdown (transcript.rs), its report into brainy (brainy.rs), its
+//! written as Markdown (transcript.rs), its report into brainy (brainy.rs,
+//! with a personal token or a grant signed in to in the browser: signin.rs), its
 //! speakers named from voices known on this computer (voices.rs), and,
 //! for the app, kept once published (history.rs), with the screenshots
 //! in its notes (shots.rs) and, for a few days, its audio (clips.rs); questions about past meetings answered from
@@ -28,5 +29,6 @@ pub mod pending;
 pub mod remote;
 pub mod series;
 pub mod shots;
+pub mod signin;
 pub mod transcript;
 pub mod voices;

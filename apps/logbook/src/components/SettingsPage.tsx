@@ -1,8 +1,9 @@
 // The settings: where meetings are transcribed, what is recorded, whether
-// they go to brainy, and the
+// they go to brainy (signed in to in the browser; a pasted token on
+// Android), and the
 // language model that writes the report; then how many voices are known by
 // name, and the way to their page (VoicesPage.tsx). Secrets (the
-// server's and brainy's tokens, the model's key) are kept on this
+// server's token, brainy's sign-in or token, the model's key) are kept on this
 // computer (secrets.json, this user only) and never read back: the page
 // only knows whether they are set. On Android: a server always, the
 // microphone only, and whether the recording may go on in the background.
@@ -124,6 +125,8 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [serverCheck, setServerCheck] = useState<Check>({ state: 'idle' });
   const [brainyCheck, setBrainyCheck] = useState<Check>({ state: 'idle' });
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [listed, setListed] = useState<Listed>({ state: 'idle' });
   const [unrestricted, setUnrestricted] = useState(true);
   const [version, setVersion] = useState<string | null>(null);
@@ -190,6 +193,35 @@ export function SettingsPage({
     } catch (e) {
       setError(String(e));
       return false;
+    }
+  };
+
+  // Signing in saves the settings first: the sign-in is for the address saved.
+  const signIn = async () => {
+    setSignInError(null);
+    if (!(await save())) return;
+    setSigningIn(true);
+    try {
+      const v = await api.brainySignIn();
+      setView(v);
+      onSaved(v);
+      setBrainyCheck({ state: 'idle' });
+    } catch (e) {
+      setSignInError(String(e));
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const signOut = async () => {
+    setSignInError(null);
+    try {
+      const v = await api.brainySignOut();
+      setView(v);
+      onSaved(v);
+      setBrainyCheck({ state: 'idle' });
+    } catch (e) {
+      setSignInError(String(e));
     }
   };
 
@@ -392,21 +424,75 @@ export function SettingsPage({
                     className={`${fieldClass} w-full`}
                   />
                 </Field>
-                <Field
-                  label="Personal token"
-                  help={`brainy: Settings → Connections, with write access. Kept on ${here}, readable by ${android ? 'this app' : 'you'} only.${view.secrets.brainyToken ? ' One is set: type a new one to replace it.' : ''}`}
-                >
-                  <input
-                    type="password"
-                    value={token ?? ''}
-                    onChange={(e) => {
-                      setToken(e.target.value);
-                      setSaved(false);
-                    }}
-                    placeholder={view.secrets.brainyToken ? '••••••••' : 'brainy_…'}
-                    className={`${fieldClass} w-full`}
-                  />
-                </Field>
+                {android ? (
+                  <Field
+                    label="Personal token"
+                    help={`brainy: Settings → Connections, with write access. Kept on ${here}, readable by this app only.${view.secrets.brainyToken ? ' One is set: type a new one to replace it.' : ''}`}
+                  >
+                    <input
+                      type="password"
+                      value={token ?? ''}
+                      onChange={(e) => {
+                        setToken(e.target.value);
+                        setSaved(false);
+                      }}
+                      placeholder={view.secrets.brainyToken ? '••••••••' : 'brainy_…'}
+                      className={`${fieldClass} w-full`}
+                    />
+                  </Field>
+                ) : (
+                  <Field
+                    label="Account"
+                    help={
+                      view.secrets.brainySignedIn
+                        ? `Pages are written as you. The sign-in is kept on ${here}, readable by you only; brainy lists it in Settings → Connections.`
+                        : view.secrets.brainyToken
+                          ? 'A personal token is set. Signing in replaces it.'
+                          : 'Opens brainy in your browser: sign in there and allow logbook to write pages.'
+                    }
+                  >
+                    {view.secrets.brainySignedIn ? (
+                      <div className="flex items-center gap-3">
+                        <span className="flex items-center gap-1.5 text-sm">
+                          <Check className="size-4 text-green-600 dark:text-green-400" />
+                          Signed in to brainy
+                        </span>
+                        <button
+                          type="button"
+                          className={secondaryButtonSmClass}
+                          onClick={() => void signOut()}
+                        >
+                          Sign out
+                        </button>
+                      </div>
+                    ) : signingIn ? (
+                      <div className="flex items-center gap-3">
+                        <span className={`text-sm ${mutedTextClass}`}>
+                          Finish signing in in your browser…
+                        </span>
+                        <button
+                          type="button"
+                          className={secondaryButtonSmClass}
+                          onClick={() => void api.brainySignInCancel()}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className={secondaryButtonSmClass}
+                        disabled={!s.brainy.url.trim()}
+                        onClick={() => void signIn()}
+                      >
+                        Sign in with brainy
+                      </button>
+                    )}
+                    {signInError && (
+                      <p className="mt-1.5 text-sm text-red-600 dark:text-red-400">{signInError}</p>
+                    )}
+                  </Field>
+                )}
                 <Field
                   label="Under the page"
                   help='Its address, or its path of titles ("Engineering/Meetings"); empty for the top of your workspace.'

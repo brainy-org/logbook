@@ -43,7 +43,8 @@ crates/client/   the client, a library the CLI and the app share: the audio (aud
                  kept until published (pending.rs) and finished later, waiting for
                  the server if need be (finishing.rs), the final transcript as Markdown
                  (transcript.rs), the report as a page in brainy (brainy.rs: never
-                 the transcript), questions about past meetings answered from the
+                 the transcript; as the person: a token, or a grant signed in to in
+                 the browser and renewed as it goes: signin.rs), questions about past meetings answered from the
                  pages brainy finds by the person's own model (ask.rs), speakers
                  named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs: listed by their summaries, transcripts expired after the settings' months), their audio for a few days, to hear a phrase again (clips.rs), and the
                  screenshots in their notes (shots.rs); a
@@ -202,6 +203,11 @@ scripts/app.sh dev                    # the app; `build` signs it (`cert` once p
 - **logbook-server holds no brainy credentials.** It returns the final
   transcript and the report; the client writes the page (the report) with the
   person's own token (`docs/decisions/2026-10-24-final-pass-on-the-live-server.md`).
+- **A brainy grant is renewed by one `Keeper` per process** (the app's
+  `settings::signed_in`): every request asks it for the token. A second
+  keeper of the same grant renews with a refresh token the first already
+  spent, and brainy ends the grant: every page fails until the person
+  signs in again (`docs/decisions/2026-12-02-signed-in-to-brainy.md`).
 - **The desktop app is built for macOS 11.0** (`minimumSystemVersion`):
   Tauri exports it as `MACOSX_DEPLOYMENT_TARGET`, and 14 or more makes
   macOS 27's linker write proc-macro dylibs rustc cannot load (E0463).
