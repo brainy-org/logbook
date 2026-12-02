@@ -5,7 +5,7 @@
 // offered, and the report is written again with the new names a few
 // seconds after the last rename (or on leaving the meeting).
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ExternalLink, RefreshCw, Send, Trash2, UserRound, X } from 'lucide-react';
+import { ExternalLink, Play, RefreshCw, Send, Square, Trash2, UserRound, X } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api, clock, duration, type MeetingView } from '../lib/api.js';
 import { Markdown } from './Markdown.js';
@@ -46,10 +46,14 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
   // A rename waiting for the report to be written again with it.
   const due = useRef<{ id: string; timer: number } | null>(null);
   const naming = useRef(false);
+  // The speaker being named, from the chips or from a turn.
+  const [namingNow, setNamingNow] = useState<Naming>(null);
+  naming.current = namingNow !== null;
   // A title being saved: no report written meanwhile, nor the other way.
   const renaming = useRef(false);
 
   useEffect(() => {
+    setNamingNow(null);
     api.getMeeting(id).then(
       (m) => {
         setMeeting(m);
@@ -146,6 +150,16 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
 
   const started = new Date(meeting.started);
 
+  // A speaker named, from the chips, a turn or a name the meeting gave.
+  const renamed = (m: MeetingView, message: string, doubtedName: string | null) => {
+    setNamingNow(null);
+    setMeeting(m);
+    setNotice(message);
+    setDoubted(doubtedName);
+    onChanged();
+    if (m.report) rewriteSoon(m.id);
+  };
+
   return (
     <div className="flex h-full flex-col">
       <header
@@ -213,27 +227,16 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           <Speakers
             meeting={meeting}
             busy={writing || sending}
-            onNaming={(on) => (naming.current = on)}
-            onRenamed={(m, message, doubtedName) => {
-              setMeeting(m);
-              setNotice(message);
-              setDoubted(doubtedName);
-              onChanged();
-              if (m.report) rewriteSoon(m.id);
-            }}
+            naming={namingNow}
+            onNaming={setNamingNow}
+            onRenamed={renamed}
             onError={setError}
           />
 
           <NameHints
             meeting={meeting}
             busy={writing || sending}
-            onRenamed={(m, message, doubtedName) => {
-              setMeeting(m);
-              setNotice(message);
-              setDoubted(doubtedName);
-              onChanged();
-              if (m.report) rewriteSoon(m.id);
-            }}
+            onRenamed={renamed}
             onChanged={setMeeting}
             onError={setError}
           />
@@ -340,7 +343,16 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           {tab === 'notes' && (
             <Notes meeting={meeting} onSaved={(notes) => setMeeting({ ...meeting, notes })} />
           )}
-          {tab === 'transcript' && <Transcript meeting={meeting} />}
+          {tab === 'transcript' && (
+            <Transcript
+              meeting={meeting}
+              busy={writing || sending}
+              naming={namingNow}
+              onNaming={setNamingNow}
+              onRenamed={renamed}
+              onError={setError}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -350,34 +362,51 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
 /** How long after the last rename the report is written again. */
 const REWRITE_DELAY_MS = 8000;
 
-function Speakers({
+/** Who is named, and where the field is: the chips (`chips`) or a turn of the transcript (`turn-<n>`). */
+type Naming = { label: string; at: string } | null;
+
+/**
+ * Speaker `label` being named: the voices it could be first, then the
+ * others that match what is typed. The same field for the chips and for a
+ * turn of the transcript.
+ */
+function NameForm({
   meeting,
+  label,
   busy,
-  onNaming,
   onRenamed,
+  onCancel,
   onError,
 }: {
   meeting: MeetingView;
+  label: string;
   /** The report is being written: a rename now would race it. */
   busy: boolean;
-  onNaming: (on: boolean) => void;
   /** `doubted`: the new name, when its voice was not saved as it may not be theirs. */
   onRenamed: (m: MeetingView, message: string, doubted: string | null) => void;
+  onCancel: () => void;
   onError: (e: string | null) => void;
 }) {
-  const [editing, setEditingState] = useState<string | null>(null);
-  const [name, setName] = useState('');
+  // "Speaker 3 (Luca?)" offers Luca.
+  const [name, setName] = useState(() => /\((.+)\?\)$/.exec(label)?.[1] ?? '');
   const [saving, setSaving] = useState(false);
-  // The names the speaker being named could be, likeliest first.
+  // The names the speaker could be, likeliest first.
   const [candidates, setCandidates] = useState<string[]>([]);
   // Every voice known by name, searched as the name is typed.
   const [known, setKnown] = useState<string[]>([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   // The suggestion the arrows are on; -1: none, Enter names what is typed.
   const [active, setActive] = useState(-1);
 
-  // The voices that could be the speaker first, then the others that
-  // match what is typed; never a name another speaker here already has.
+  useEffect(() => {
+    api.speakerCandidates(meeting.id, label).then(setCandidates, () => undefined);
+    api.listVoices().then(
+      (v) => setKnown(v.map((x) => x.name)),
+      () => undefined,
+    );
+  }, [meeting.id, label]);
+
+  // Never a name another speaker here already has.
   const taken = meeting.speakers.map((s) => s.label);
   const query = name.trim().toLowerCase();
   const suggestions = [
@@ -385,29 +414,14 @@ function Speakers({
     ...known.filter((n) => !candidates.includes(n)).map((n) => ({ name: n, close: false })),
   ].filter((v) => !taken.includes(v.name) && v.name.toLowerCase().includes(query));
 
-  const setEditing = (label: string | null) => {
-    setEditingState(label);
-    onNaming(label !== null);
-    setCandidates([]);
-    setActive(-1);
-    setOpen(label !== null);
-    if (label === null) return;
-    api.speakerCandidates(meeting.id, label).then(setCandidates, () => undefined);
-    api.listVoices().then(
-      (v) => setKnown(v.map((x) => x.name)),
-      () => undefined,
-    );
-  };
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editing || !name.trim()) return;
+    if (!name.trim()) return;
     setSaving(true);
     onError(null);
     try {
-      const done = await renameSpeaker(meeting.id, editing, name.trim());
+      const done = await renameSpeaker(meeting.id, label, name.trim());
       onRenamed(done.meeting, done.message, done.doubted);
-      setEditing(null);
     } catch (err) {
       onError(String(err));
     } finally {
@@ -416,98 +430,119 @@ function Speakers({
   };
 
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
-      {meeting.speakers.map((s) =>
-        editing === s.label ? (
-          <form key={s.label} onSubmit={submit} className="flex items-center gap-1.5">
-            <div className="relative">
-              <input
-                autoFocus
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setActive(-1);
-                  setOpen(true);
-                }}
-                onFocus={() => setOpen(true)}
-                onBlur={() => setOpen(false)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    <form onSubmit={submit} className="flex items-center gap-1.5">
+      <div className="relative">
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setActive(-1);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOpen(true);
+              const n = suggestions.length;
+              if (n === 0) return;
+              setActive((i) => (e.key === 'ArrowDown' ? (i + 1) % n : i <= 0 ? n - 1 : i - 1));
+            } else if (e.key === 'Enter' && open && suggestions[active]) {
+              // The suggestion goes in the field; Enter again names.
+              e.preventDefault();
+              setName(suggestions[active].name);
+              setOpen(false);
+              setActive(-1);
+            } else if (e.key === 'Escape') {
+              if (open && suggestions.length > 0) setOpen(false);
+              else onCancel();
+            }
+          }}
+          placeholder={`Who is ${label}?`}
+          className={`${compactFieldClass} w-52`}
+        />
+        {open && suggestions.length > 0 && (
+          <ul className="absolute top-full left-0 z-10 mt-1 max-h-64 w-64 overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 text-sm shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
+            {suggestions.map((v, i) => (
+              <li key={v.name}>
+                <button
+                  type="button"
+                  // Before the field's blur closes the list.
+                  onMouseDown={(e) => {
                     e.preventDefault();
-                    setOpen(true);
-                    const n = suggestions.length;
-                    if (n === 0) return;
-                    setActive((i) =>
-                      e.key === 'ArrowDown' ? (i + 1) % n : i <= 0 ? n - 1 : i - 1,
-                    );
-                  } else if (e.key === 'Enter' && open && suggestions[active]) {
-                    // The suggestion goes in the field; Enter again names.
-                    e.preventDefault();
-                    setName(suggestions[active].name);
+                    setName(v.name);
                     setOpen(false);
                     setActive(-1);
-                  } else if (e.key === 'Escape') {
-                    if (open && suggestions.length > 0) setOpen(false);
-                    else setEditing(null);
-                  }
-                }}
-                placeholder={`Who is ${s.label}?`}
-                className={`${compactFieldClass} w-52`}
-              />
-              {open && suggestions.length > 0 && (
-                <ul className="absolute top-full left-0 z-10 mt-1 max-h-64 w-64 overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 text-sm shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
-                  {suggestions.map((v, i) => (
-                    <li key={v.name}>
-                      <button
-                        type="button"
-                        // Before the field's blur closes the list.
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setName(v.name);
-                          setOpen(false);
-                          setActive(-1);
-                        }}
-                        onMouseEnter={() => setActive(i)}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left ${
-                          i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''
-                        }`}
-                      >
-                        {v.name}
-                        {v.close && (
-                          <span className={`text-xs ${mutedTextClass}`}>voice close</span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <button
-              type="submit"
-              disabled={saving || busy || !name.trim()}
-              className={primaryButtonSmClass}
-            >
-              {saving ? 'Saving…' : 'Name'}
-            </button>
-            <button
-              type="button"
-              className={secondaryButtonSmClass}
-              onClick={() => setEditing(null)}
-            >
-              Cancel
-            </button>
-          </form>
+                  }}
+                  onMouseEnter={() => setActive(i)}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left ${
+                    i === active ? 'bg-neutral-100 dark:bg-neutral-800' : ''
+                  }`}
+                >
+                  {v.name}
+                  {v.close && <span className={`text-xs ${mutedTextClass}`}>voice close</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <button
+        type="submit"
+        disabled={saving || busy || !name.trim()}
+        className={primaryButtonSmClass}
+      >
+        {saving ? 'Saving…' : 'Name'}
+      </button>
+      <button type="button" className={secondaryButtonSmClass} onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+/** Whether speaker `label` can be given a name now. */
+function nameable(meeting: MeetingView, label: string) {
+  return meeting.expired === null && meeting.speakers.some((s) => s.label === label && s.nameable);
+}
+
+function Speakers({
+  meeting,
+  busy,
+  naming,
+  onNaming,
+  onRenamed,
+  onError,
+}: {
+  meeting: MeetingView;
+  busy: boolean;
+  naming: Naming;
+  onNaming: (naming: Naming) => void;
+  onRenamed: (m: MeetingView, message: string, doubted: string | null) => void;
+  onError: (e: string | null) => void;
+}) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      {meeting.speakers.map((s) =>
+        naming?.at === 'chips' && naming.label === s.label ? (
+          <NameForm
+            key={s.label}
+            meeting={meeting}
+            label={s.label}
+            busy={busy}
+            onRenamed={onRenamed}
+            onCancel={() => onNaming(null)}
+            onError={onError}
+          />
         ) : (
           <button
             key={s.label}
             type="button"
-            disabled={!s.nameable || meeting.expired !== null}
-            title={s.nameable && meeting.expired === null ? `Give ${s.label} a name` : undefined}
-            onClick={() => {
-              setEditing(s.label);
-              // "Speaker 3 (Luca?)" offers Luca.
-              setName(/\((.+)\?\)$/.exec(s.label)?.[1] ?? '');
-            }}
+            disabled={!nameable(meeting, s.label)}
+            title={nameable(meeting, s.label) ? `Give ${s.label} a name` : undefined}
+            onClick={() => onNaming({ label: s.label, at: 'chips' })}
             className="flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1 text-sm enabled:hover:border-accent enabled:hover:text-accent disabled:cursor-default dark:border-neutral-700"
           >
             <UserRound className="size-3.5" />
@@ -727,8 +762,25 @@ const PAUSE_S = 30;
  * shows its own time, so a quiet minute is not hidden inside one turn; any
  * phrase shows its time beside it on hover. The brainy page keeps one time
  * per turn: renaming speakers there reads its turn headings as they are.
+ * While the meeting's audio is kept (a few days, the settings say), each
+ * phrase can be heard, to tell by ear who said it before naming them.
  */
-function Transcript({ meeting }: { meeting: MeetingView }) {
+function Transcript({
+  meeting,
+  busy,
+  naming,
+  onNaming,
+  onRenamed,
+  onError,
+}: {
+  meeting: MeetingView;
+  busy: boolean;
+  naming: Naming;
+  onNaming: (naming: Naming) => void;
+  onRenamed: (m: MeetingView, message: string, doubted: string | null) => void;
+  onError: (error: string | null) => void;
+}) {
+  const player = usePhrasePlayer(meeting.id, onError);
   if (meeting.expired) {
     return <p className={`text-sm ${mutedTextClass}`}>Removed from this computer.</p>;
   }
@@ -739,13 +791,37 @@ function Transcript({ meeting }: { meeting: MeetingView }) {
     <div className="space-y-4">
       {meeting.turns.map((t, i) => (
         <div key={i}>
-          <p className="text-sm">
-            <span className="font-semibold">{t.label}</span>{' '}
-            <span className="font-mono text-xs text-neutral-500">{clock(t.start)}</span>
-          </p>
+          {naming?.at === `turn-${i}` ? (
+            <NameForm
+              meeting={meeting}
+              label={t.label}
+              busy={busy}
+              onRenamed={onRenamed}
+              onCancel={() => onNaming(null)}
+              onError={onError}
+            />
+          ) : (
+            <p className="text-sm">
+              {nameable(meeting, t.label) ? (
+                <button
+                  type="button"
+                  title={`Give ${t.label} a name`}
+                  onClick={() => onNaming({ label: t.label, at: `turn-${i}` })}
+                  className="font-semibold decoration-dotted underline-offset-4 hover:text-accent hover:underline"
+                >
+                  {t.label}
+                </button>
+              ) : (
+                <span className="font-semibold">{t.label}</span>
+              )}{' '}
+              <span className="font-mono text-xs text-neutral-500">{clock(t.start)}</span>
+            </p>
+          )}
           {t.phrases.map((p, j) => {
             const previous = t.phrases[j - 1];
             const pause = previous !== undefined && p.start - previous.end > PAUSE_S;
+            const key = `${i}-${j}`;
+            const playing = player.playing === key;
             return (
               <div key={j} className={`group relative ${pause ? 'mt-4' : 'mt-1'}`}>
                 {pause && <p className="font-mono text-xs text-neutral-500">{clock(p.start)}</p>}
@@ -754,6 +830,17 @@ function Transcript({ meeting }: { meeting: MeetingView }) {
                     {clock(p.start)}
                   </span>
                   {p.text}
+                  {meeting.audio && (
+                    <button
+                      type="button"
+                      onClick={() => (playing ? player.stop() : player.play(key, p))}
+                      aria-label={playing ? 'Stop' : 'Listen'}
+                      title={playing ? 'Stop' : 'Listen'}
+                      className={`ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded align-[-3px] text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900 focus:opacity-100 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 ${playing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                    >
+                      {playing ? <Square size={11} /> : <Play size={12} />}
+                    </button>
+                  )}
                 </p>
               </div>
             );
@@ -762,4 +849,73 @@ function Transcript({ meeting }: { meeting: MeetingView }) {
       ))}
     </div>
   );
+}
+
+/** The rate of `phraseAudio`'s samples. */
+const AUDIO_RATE = 16000;
+
+/**
+ * One phrase heard at a time: another started, or the page left, stops it.
+ * `playing` is the key of the one heard.
+ */
+function usePhrasePlayer(id: string, onError: (error: string) => void) {
+  const context = useRef<AudioContext | null>(null);
+  const source = useRef<AudioBufferSourceNode | null>(null);
+  // Counts the clicks: only the last one asked for is heard.
+  const asked = useRef(0);
+  const [playing, setPlaying] = useState<string | null>(null);
+
+  const stop = () => {
+    asked.current += 1;
+    const s = source.current;
+    source.current = null;
+    if (s) {
+      s.onended = null;
+      s.stop();
+    }
+    setPlaying(null);
+  };
+
+  const play = async (key: string, phrase: { channel: string; start: number; end: number }) => {
+    stop();
+    const n = asked.current;
+    setPlaying(key);
+    try {
+      const samples = await api.phraseAudio(id, phrase.channel, phrase.start, phrase.end);
+      const ctx = (context.current ??= new AudioContext());
+      await ctx.resume();
+      const buffer = ctx.createBuffer(1, Math.max(samples.length, 1), AUDIO_RATE);
+      buffer.copyToChannel(samples, 0);
+      const s = ctx.createBufferSource();
+      s.buffer = buffer;
+      s.connect(ctx.destination);
+      s.onended = () => {
+        if (source.current === s) {
+          source.current = null;
+          setPlaying(null);
+        }
+      };
+      // Another phrase asked for meanwhile, or stopped: this one is not heard.
+      if (n !== asked.current) return;
+      source.current = s;
+      s.start();
+    } catch (e) {
+      if (n !== asked.current) return;
+      setPlaying(null);
+      onError(String(e));
+    }
+  };
+
+  useEffect(
+    () => () => {
+      asked.current += 1;
+      source.current?.stop();
+      source.current = null;
+      void context.current?.close();
+      context.current = null;
+    },
+    [id],
+  );
+
+  return { playing, play, stop };
 }

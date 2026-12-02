@@ -584,6 +584,22 @@ export function SettingsPage({
                 ))}
               </select>
             </Field>
+            <Field
+              label="Keep audio"
+              help={`A meeting's audio, compressed, stays on ${here} for this long after it ends, so that each phrase of its transcript can be heard again: to tell who a speaker is before naming them. It holds the voices of everyone in the meeting. Without it, the audio is deleted as soon as the final transcript has read it.`}
+            >
+              <select
+                value={s.meetings.keepAudioDays}
+                onChange={(e) => update((n) => (n.meetings.keepAudioDays = Number(e.target.value)))}
+                className={`${fieldClass} w-full`}
+              >
+                {KEEP_AUDIO_DAYS.map(([days, label]) => (
+                  <option key={days} value={days}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </Section>
 
           <Section title="Voices known by name">
@@ -650,6 +666,15 @@ export function SettingsPage({
     </div>
   );
 }
+
+/** The choices of `meetings.keepAudioDays`: 0 keeps none. */
+const KEEP_AUDIO_DAYS: [number, string][] = [
+  [0, "Don't keep"],
+  [3, '3 days'],
+  [7, '1 week'],
+  [14, '2 weeks'],
+  [30, '1 month'],
+];
 
 /** The choices of `meetings.keepMonths`: 0 keeps them for ever. */
 const KEEP_MONTHS: [number, string][] = [

@@ -47,11 +47,18 @@ pub struct MeetingSettings {
     /// After how many months a meeting on a brainy page loses its
     /// transcript and screenshots here (`history::expire`); 0: never.
     pub keep_months: u32,
+    /// For how many days a meeting keeps its audio here, compressed, for
+    /// its phrases to be heard again (client clips.rs,
+    /// `history::expire_audio`); 0: none is kept.
+    pub keep_audio_days: u32,
 }
 
 impl Default for MeetingSettings {
     fn default() -> Self {
-        Self { keep_months: 12 }
+        Self {
+            keep_months: 12,
+            keep_audio_days: 3,
+        }
     }
 }
 
@@ -258,6 +265,7 @@ impl Settings {
             final_pass: true,
             report: self.model.report,
             keep: true,
+            keep_audio: self.meetings.keep_audio_days > 0,
             brainy: self.brainy.enabled,
             brainy_url: credentials.url,
             brainy_token: credentials.token,

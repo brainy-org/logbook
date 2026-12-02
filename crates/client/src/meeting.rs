@@ -150,6 +150,9 @@ pub struct Publish {
     pub report: bool,
     /// Keep the meeting in the history once published.
     pub keep: bool,
+    /// Keep its audio too, compressed, for its phrases to be heard again
+    /// (clips.rs): with `keep` only.
+    pub keep_audio: bool,
     /// Write the meeting as a page in brainy: its report (or its notes
     /// without one), never the transcript.
     pub brainy: bool,
@@ -187,6 +190,7 @@ impl Publish {
             me: self.me.clone(),
             report: self.report,
             keep: self.keep,
+            keep_audio: self.keep && self.keep_audio,
             expected: self.expected.clone(),
         }
     }
@@ -617,21 +621,31 @@ async fn publisher(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Progress>,
 ) -> Pending {
     while let Some(progress) = rx.recv().await {
-        let kept = (|| match progress {
-            Progress::FinalId(id) => pending.set_final_id(Some(id)),
-            Progress::Segments {
-                until,
-                utterances,
-                voices,
-            } => {
-                pending.add_segments(&utterances)?;
-                if !voices.is_empty() {
-                    pending.meeting.voices = voices;
-                    pending.save()?;
+        // Off the runtime's threads: files written, and the audio passed
+        // compressed when it is kept (pending.rs, `trim`).
+        let step = tokio::task::spawn_blocking(move || {
+            let kept = (|| match progress {
+                Progress::FinalId(id) => pending.set_final_id(Some(id)),
+                Progress::Segments {
+                    until,
+                    utterances,
+                    voices,
+                } => {
+                    pending.add_segments(&utterances)?;
+                    if !voices.is_empty() {
+                        pending.meeting.voices = voices;
+                        pending.save()?;
+                    }
+                    pending.set_final_until(until)
                 }
-                pending.set_final_until(until)
-            }
-        })();
+            })();
+            (pending, kept)
+        });
+        let kept;
+        (pending, kept) = match step.await {
+            Ok(done) => done,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        };
         if let Err(error) = kept {
             warn!("{error:#}");
         }
@@ -857,6 +871,10 @@ pub async fn finish(
         history::save(pending.data(), &kept_meeting)?;
         let images = history::images(pending.data(), &kept_meeting.id)?;
         shots::keep(&pending.dir, &images, &kept_meeting.notes)?;
+        let audio = history::audio(pending.data(), &kept_meeting.id)?;
+        if let Err(error) = pending.take_audio(&audio) {
+            warn!("the meeting's audio was not kept: {error:#}");
+        }
     }
     pending.remove()?;
     Ok(Outcome {

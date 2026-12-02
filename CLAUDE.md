@@ -44,7 +44,7 @@ crates/client/   the client, a library the CLI and the app share: the audio (aud
                  (transcript.rs), the report as a page in brainy (brainy.rs: never
                  the transcript), questions about past meetings answered from the
                  pages brainy finds by the person's own model (ask.rs), speakers
-                 named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs: listed by their summaries, transcripts expired after the settings' months) and the
+                 named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs: listed by their summaries, transcripts expired after the settings' months), their audio for a few days, to hear a phrase again (clips.rs), and the
                  screenshots in their notes (shots.rs); a
                  recording cut into meetings at a long pause or a meeting's length
                  (series.rs: every channel cut at one sample)
@@ -112,11 +112,14 @@ scripts/app.sh dev                    # the app; `build` signs it (`cert` once p
   `RecordedFile` of an upload), which deletes its files when dropped**
   (at the session's end, whatever it was; after an upload's pass) and as
   the progressive pass passes them (`forget_before`), or is cleared at
-  start if the server died. On the client, only in its pending folder,
+  start if the server died. On the client, raw only in its pending folder,
   from where the final segments have come (`final_until`) until the final
-  transcript is back (`pending.rs`). Audio written anywhere else outlives
-  the meeting, which the README promises it does not
-  (`docs/decisions/2026-10-24-the-client-keeps-the-meeting.md`).
+  transcript is back (`pending.rs`); compressed, for the app's kept
+  meetings only, in `<id>.audio` for the settings' days (`clips.rs`).
+  Audio written anywhere else, or kept past those days, outlives what the
+  README promises
+  (`docs/decisions/2026-10-24-the-client-keeps-the-meeting.md`,
+  `docs/decisions/2026-12-02-the-audio-is-kept-for-days.md`).
 - **A live session's times are the meeting's**: one that takes a final
   pass up (after a lost connection, or an upload) is given its `offset`
   and the server moves every time it sends; one without a final pass is

@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use logbook_client::local;
 use logbook_client::meeting::{self, Backend, Renamed};
 use logbook_client::pending::Pending;
-use logbook_client::{ask, audio, history, remote, voices};
+use logbook_client::{ask, audio, clips, history, remote, voices};
 use logbook_engine::{answer, llm};
 use serde::Serialize;
 #[cfg(not(target_os = "android"))]
@@ -508,6 +508,8 @@ struct MeetingView {
     expired: Option<String>,
     /// Names the meeting gives to speakers without one (engine report.rs).
     name_hints: Vec<logbook_engine::protocol::NameHint>,
+    /// Its audio is still kept: its phrases can be heard (`phrase_audio`).
+    audio: bool,
 }
 
 #[derive(Serialize)]
@@ -534,11 +536,13 @@ struct Phrase {
     start: f64,
     end: f64,
     text: String,
+    /// Where it was heard: the audio to play (`phrase_audio`).
+    channel: String,
 }
 
 /// The times go out on the displayed clock, as the page
 /// has them: 00:00 at the first word (`Writer::shown`).
-fn view(kept: history::Kept) -> MeetingView {
+fn view(kept: history::Kept, audio: bool) -> MeetingView {
     let mut turns: Vec<Turn> = Vec::new();
     let shown = |t: f64| kept.writer.shown(t);
     for u in &kept.utterances {
@@ -551,6 +555,7 @@ fn view(kept: history::Kept) -> MeetingView {
             start: shown(u.start),
             end: shown(u.end),
             text: u.text.clone(),
+            channel: u.channel.clone(),
         };
         match turns.last_mut() {
             Some(t) if t.label == label => t.phrases.push(phrase),
@@ -583,12 +588,47 @@ fn view(kept: history::Kept) -> MeetingView {
         warnings: kept.warnings,
         expired: kept.expired,
         name_hints: kept.name_hints,
+        audio,
     }
+}
+
+/// `view`, saying whether its audio is still kept.
+fn view_in(data: &std::path::Path, kept: history::Kept) -> MeetingView {
+    let audio = history::audio(data, &kept.id).is_ok_and(|a| a.is_dir());
+    view(kept, audio)
 }
 
 #[tauri::command]
 fn get_meeting(app: State<App>, id: String) -> Answer<MeetingView> {
-    history::load(&app.data, &id).map(view).map_err(text)
+    history::load(&app.data, &id)
+        .map(|kept| view_in(&app.data, kept))
+        .map_err(text)
+}
+
+/// A phrase of kept meeting `id`, heard on `channel` from `start` to
+/// `end` on the displayed clock, as the page has them: its audio with a
+/// moment around it, raw 16 kHz f32 LE samples for the page's Web Audio
+/// (client clips.rs). An error once the audio is no longer kept.
+#[tauri::command]
+fn phrase_audio(
+    app: State<App>,
+    id: String,
+    channel: String,
+    start: f64,
+    end: f64,
+) -> Answer<tauri::ipc::Response> {
+    const AROUND: f64 = 0.3;
+    const LONGEST: f64 = 120.0;
+    let kept = history::load(&app.data, &id).map_err(text)?;
+    let dir = history::audio(&app.data, &id).map_err(text)?;
+    let offset = kept.writer.offset();
+    let from = start + offset - AROUND;
+    let to = (end + offset + AROUND).min(from + LONGEST);
+    let samples = clips::read(&dir, &channel, from, to)
+        .map_err(text)?
+        .ok_or("this meeting's audio is no longer kept")?;
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[derive(Serialize)]
@@ -616,7 +656,9 @@ async fn rename_speaker(
     let renamed = meeting::rename_speaker(&app.data, &id, &from, &to, brainy.as_ref())
         .await
         .map_err(text)?;
-    let meeting = history::load(&app.data, &id).map(view).map_err(text)?;
+    let meeting = history::load(&app.data, &id)
+        .map(|kept| view_in(&app.data, kept))
+        .map_err(text)?;
     Ok(RenameView { renamed, meeting })
 }
 
@@ -624,7 +666,7 @@ async fn rename_speaker(
 #[tauri::command]
 fn dismiss_name_hint(app: State<App>, id: String, label: String) -> Answer<MeetingView> {
     meeting::dismiss_name_hint(&app.data, &id, &label)
-        .map(view)
+        .map(|kept| view_in(&app.data, kept))
         .map_err(text)
 }
 
@@ -664,7 +706,7 @@ async fn write_report(app: State<'_, App>, id: String) -> Answer<MeetingView> {
         kept.title = now.title;
     }
     history::save(&app.data, &kept).map_err(text)?;
-    Ok(view(kept))
+    Ok(view_in(&app.data, kept))
 }
 
 /// Writes a kept meeting published without brainy to a new page, under
@@ -681,7 +723,7 @@ async fn send_to_brainy(app: State<'_, App>, id: String) -> Answer<MeetingView> 
     let kept = meeting::send_to_brainy(&backend, &app.data, &id, &brainy, parent)
         .await
         .map_err(text)?;
-    Ok(view(kept))
+    Ok(view_in(&app.data, kept))
 }
 
 /// Gives a kept meeting a new title: there and on its page.
@@ -695,7 +737,7 @@ async fn rename_meeting(app: State<'_, App>, id: String, title: String) -> Answe
     };
     meeting::rename_meeting(&app.data, &id, &title, brainy.as_ref())
         .await
-        .map(view)
+        .map(|kept| view_in(&app.data, kept))
         .map_err(text)
 }
 
@@ -855,7 +897,8 @@ fn data_folder(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> 
 }
 
 /// Removes the transcripts of the meetings past the settings' time
-/// (`history::expire`): at start, then every few hours for an app left
+/// (`history::expire`), and their audio past its days
+/// (`history::expire_audio`): at start, then every few hours for an app left
 /// running for weeks, on a thread of its own. It reads the summaries only.
 fn expire_meetings(handle: AppHandle) {
     const EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
@@ -873,6 +916,14 @@ fn expire_meetings(handle: AppHandle) {
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!("could not expire old meetings: {error:#}"),
+            }
+            let days = app.settings().meetings.keep_audio_days;
+            match history::expire_audio_now(&app.data, days) {
+                Ok(ids) if !ids.is_empty() => {
+                    tracing::info!("the audio of {} meetings was removed", ids.len());
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!("could not remove old meetings' audio: {error:#}"),
             }
             std::thread::sleep(EVERY);
         }
@@ -958,6 +1009,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            phrase_audio,
             get_settings,
             save_settings,
             models_state,

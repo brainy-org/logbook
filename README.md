@@ -120,8 +120,11 @@ shown again.
 ## What stays where
 
 - **The audio** stays on your computer, in the meeting's pending folder,
-  only until the final transcript has read it. A server keeps it only
-  until its final pass has read it.
+  only until the final transcript has read it. The app then keeps it,
+  compressed, beside the meeting for three days (Settings, "Keep audio": up
+  to a month, or not at all), so that you can listen to a phrase of the
+  transcript before naming its speaker; the CLI keeps none. A server
+  keeps it only until its final pass has read it.
 - **The transcript** stays on your computer: the brainy page holds the
   report (or your notes), never the transcript.
 - **The voices** known by name are kept only on your computer (a

@@ -16,7 +16,10 @@
 //! transcript). The audio is kept only from where the final
 //! segments have come (`trim`): a final pass taken up again starts there,
 //! and a meeting of days keeps minutes of it; all of it goes with
-//! `final.json`. The folder goes away once the transcript is published;
+//! `final.json`. A meeting that keeps its audio (`Saved::keep_audio`) has
+//! each file compressed into `audio/` before it goes (clips.rs), which the
+//! history takes once the meeting is kept (`take_audio`). The folder goes
+//! away once the transcript is published;
 //! until then `logbook finish` picks it up again. No brainy token is ever
 //! written.
 //!
@@ -36,6 +39,7 @@ use logbook_engine::recording::{RangeReader, SEGMENT, segment_path};
 use serde::{Deserialize, Serialize};
 
 use crate::brainy::Page;
+use crate::clips;
 use crate::remote::Finalized;
 use crate::transcript::Writer;
 use logbook_engine::protocol::{SpeakerVoice, Utterance};
@@ -86,6 +90,11 @@ pub struct Saved {
     /// (history.rs) once published: the app does, the CLI does not.
     #[serde(default)]
     pub keep: bool,
+    /// Keep the audio too, compressed, with the kept meeting (clips.rs),
+    /// for its phrases to be heard again: the app does when its settings
+    /// say so.
+    #[serde(default)]
+    pub keep_audio: bool,
     /// The people expected, as the voices known by name spell them: the
     /// speakers are named from these only; none, from every voice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -234,17 +243,47 @@ impl Pending {
     }
 
     /// Deletes the files of audio wholly before `until` (all of them at
-    /// `f64::MAX`).
+    /// `f64::MAX`), each compressed into `audio/` first if the meeting
+    /// keeps its audio: some 0.1 s for 5 minutes of a channel.
     fn trim(&self, until: f64) {
         let before = (until.max(0.0) * SAMPLE_RATE as f64).min(u64::MAX as f64) as u64;
-        for i in 0..self.meeting.channels.len() {
+        for (i, channel) in self.meeting.channels.iter().enumerate() {
             let stem = stem(&self.dir, i);
             for n in segments(&self.dir, i) {
                 if until == f64::MAX || (n + 1).saturating_mul(SEGMENT) <= before {
-                    let _ = std::fs::remove_file(segment_path(&stem, n));
+                    let pcm = segment_path(&stem, n);
+                    if self.meeting.publish.keep_audio
+                        && let Err(error) =
+                            clips::compress(&pcm, &clips::path(&self.audio(), &channel.name, n))
+                    {
+                        // The raw file goes anyway: the pending folder
+                        // keeps minutes of audio, never the meeting.
+                        tracing::warn!("{error:#}");
+                    }
+                    let _ = std::fs::remove_file(pcm);
                 }
             }
         }
+    }
+
+    /// The audio compressed for the history (clips.rs).
+    fn audio(&self) -> PathBuf {
+        self.dir.join("audio")
+    }
+
+    /// Moves the compressed audio to `to` (history.rs's `audio`), if any
+    /// was kept: before `remove`, which would delete it.
+    pub fn take_audio(&self, to: &Path) -> Result<()> {
+        let from = self.audio();
+        if !from.is_dir() {
+            return Ok(());
+        }
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let _ = std::fs::remove_dir_all(to);
+        std::fs::rename(&from, to)
+            .with_context(|| format!("could not move {} to {}", from.display(), to.display()))
     }
 
     /// A channel's audio, by range on the meeting's clock, from
@@ -544,6 +583,7 @@ mod tests {
                 me: "Me".into(),
                 report: false,
                 keep: false,
+                keep_audio: false,
                 expected: Vec::new(),
             },
             final_id: None,
@@ -590,6 +630,39 @@ mod tests {
     }
 
     #[test]
+    fn audio_kept_is_compressed_as_it_goes_and_taken_whole() {
+        let root = std::env::temp_dir().join(format!("logbook-keep-{}", std::process::id()));
+        let meeting: Meeting = serde_json::from_value(serde_json::json!({
+            "started": "2026-12-02T09:00:00+01:00",
+            "channels": [{"name": "mic", "diarize": false}, {"name": "system", "diarize": true}],
+            "publish": {"brainy": false, "brainy_url": null, "parent": null, "title": null,
+                        "me": "Me", "keep": true, "keep_audio": true},
+        }))
+        .unwrap();
+        let (mut pending, mut spool) = Pending::create(&root, "m", meeting).unwrap();
+        let frame = vec![7i16; 1600];
+        for _ in 0..7 * 600 {
+            spool.write(0, &frame).unwrap();
+            spool.write(1, &frame).unwrap();
+        }
+        pending.set_final_until(360.0).unwrap();
+        let audio = pending.audio();
+        assert!(clips::path(&audio, "mic", 0).exists());
+        assert!(clips::path(&audio, "system", 0).exists());
+        assert!(!clips::path(&audio, "mic", 1).exists());
+        pending.save_final(&Finalized::default()).unwrap();
+        assert!(segments(&pending.dir, 0).is_empty());
+        assert!(clips::path(&audio, "mic", 1).exists());
+        let to = root.join("meetings").join("m.audio");
+        pending.take_audio(&to).unwrap();
+        let clip = clips::read(&to, "system", 299.0, 301.0).unwrap().unwrap();
+        assert_eq!(clip.len(), 32_000);
+        pending.remove().unwrap();
+        assert!(to.join("mic-1.lbo").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_audio_goes_as_the_final_segments_come() {
         let root = std::env::temp_dir().join(format!("logbook-spool-{}", std::process::id()));
         let meeting: Meeting = serde_json::from_value(serde_json::json!({
@@ -620,6 +693,8 @@ mod tests {
         );
         pending.save_final(&Finalized::default()).unwrap();
         assert!(segments(&pending.dir, 0).is_empty());
+        // Not kept: nothing compressed.
+        assert!(!pending.audio().exists());
 
         // A meeting kept with one file per channel is cut into files
         // when it is claimed to be finished.

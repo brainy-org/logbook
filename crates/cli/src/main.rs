@@ -121,6 +121,7 @@ impl Publish {
             final_pass: self.final_pass,
             report: self.report,
             keep: false,
+            keep_audio: false,
             brainy: self.brainy,
             brainy_url: self.brainy_url.clone(),
             brainy_token: self.brainy_token.clone(),

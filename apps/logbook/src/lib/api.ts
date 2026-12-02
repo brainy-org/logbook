@@ -23,7 +23,7 @@ export interface Settings {
   brainy: { enabled: boolean; url: string; parent: string };
   model: { report: boolean; provider: LlmProvider; url: string; name: string };
   /** After how many months a meeting on a brainy page keeps only its report here; 0: never. */
-  meetings: { keepMonths: number };
+  meetings: { keepMonths: number; keepAudioDays: number };
 }
 
 export interface SettingsView {
@@ -192,12 +192,14 @@ export interface MeetingView {
   turns: {
     label: string;
     start: number;
-    phrases: { start: number; end: number; text: string }[];
+    phrases: { start: number; end: number; text: string; channel: string }[];
   }[];
   /** When its transcript and screenshots were removed from this computer (RFC 3339). */
   expired: string | null;
   /** Names the meeting itself gives to speakers without one: suggestions, with the words that show it. */
   nameHints: { label: string; name: string; quote: string }[];
+  /** Its audio is still kept on this computer: its phrases can be heard (`phraseAudio`). */
+  audio: boolean;
 }
 
 export interface Outcome {
@@ -291,6 +293,9 @@ export const api = {
   getLogs: () => invoke<LogLine[]>('get_logs'),
   listMeetings: () => invoke<MeetingSummary[]>('list_meetings'),
   getMeeting: (id: string) => invoke<MeetingView>('get_meeting', { id }),
+  /** A phrase's audio, with a moment around it: 16 kHz mono f32 samples. */
+  phraseAudio: async (id: string, channel: string, start: number, end: number) =>
+    samples(await invoke<unknown>('phrase_audio', { id, channel, start, end })),
   renameSpeaker: (id: string, from: string, to: string) =>
     invoke<{ renamed: Renamed; meeting: MeetingView }>('rename_speaker', { id, from, to }),
   /** The voice of speaker `name` saved under that name although it was doubted. */
@@ -399,4 +404,23 @@ export function duration(seconds: number): string {
 export function liveLabel(u: LiveUtterance, me: string): string {
   if (u.channel === 'mic') return u.speaker === null ? me : `Room ${u.speaker + 1}`;
   return u.speaker === null ? 'Call' : `Speaker ${u.speaker + 1}`;
+}
+
+/**
+ * f32 LE samples from a binary answer (`tauri::ipc::Response`). Tauri gives
+ * an ArrayBuffer over its IPC protocol, but the bytes as a list of numbers
+ * when it falls back to messages: read as samples, those are values up to
+ * 255, heard as loud noise.
+ */
+function samples(answer: unknown): Float32Array<ArrayBuffer> {
+  let bytes: Uint8Array;
+  if (answer instanceof ArrayBuffer) bytes = new Uint8Array(answer);
+  else if (ArrayBuffer.isView(answer))
+    bytes = new Uint8Array(answer.buffer, answer.byteOffset, answer.byteLength);
+  else if (Array.isArray(answer)) bytes = Uint8Array.from(answer as number[]);
+  else throw new Error('the audio came back in a form the page does not read');
+  // A copy: a Float32Array needs its start aligned to 4 bytes.
+  const aligned = new Uint8Array(bytes.byteLength - (bytes.byteLength % 4));
+  aligned.set(bytes.subarray(0, aligned.length));
+  return new Float32Array(aligned.buffer);
 }

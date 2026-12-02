@@ -2,9 +2,10 @@
 //! transcript, the notes, the report, so that they can be read again,
 //! their speakers renamed and their report written again
 //! (`<data>/meetings/<id>.json`, the id of the pending folder they came
-//! from; the notes' screenshots in `<data>/meetings/<id>/`). No audio: it
-//! is gone by then (pending.rs), and the voices stay in voices.rs, which
-//! keeps them for the last meetings only.
+//! from; the notes' screenshots in `<data>/meetings/<id>/`), and its
+//! audio, compressed, in `<data>/meetings/<id>.audio/` if it was kept
+//! (clips.rs), for the settings' days only (`expire_audio`). The voices
+//! stay in voices.rs, which keeps them for the last meetings only.
 //! The CLI keeps nothing here (`Saved::keep`).
 //!
 //! Beside each meeting its summary (`<id>.summary`), what the list shows:
@@ -113,6 +114,11 @@ fn dir(data: &Path) -> PathBuf {
 /// The screenshots of meeting `id`'s notes (shots.rs).
 pub fn images(data: &Path, id: &str) -> Result<PathBuf> {
     Ok(path(data, id)?.with_extension(""))
+}
+
+/// Meeting `id`'s audio, compressed (clips.rs), while it is kept.
+pub fn audio(data: &Path, id: &str) -> Result<PathBuf> {
+    Ok(path(data, id)?.with_extension("audio"))
 }
 
 fn path(data: &Path, id: &str) -> Result<PathBuf> {
@@ -238,12 +244,51 @@ pub fn expire(data: &Path, months: u32, now: DateTime<FixedOffset>) -> Result<Ve
         kept.name_hints.clear();
         kept.expired = Some(now.to_rfc3339());
         voices::forget_meeting(data, &kept.id)?;
-        match std::fs::remove_dir_all(images(data, &kept.id)?) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
+        for folder in [images(data, &kept.id)?, audio(data, &kept.id)?] {
+            match std::fs::remove_dir_all(folder) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
         save(data, &kept)?;
         expired.push(kept.id);
+    }
+    Ok(expired)
+}
+
+/// `expire_audio` as of now, on this computer's clock.
+pub fn expire_audio_now(data: &Path, days: u32) -> Result<Vec<String>> {
+    expire_audio(data, days, std::time::SystemTime::now())
+}
+
+/// Removes the audio of every meeting kept more than `days` before `now`
+/// (its folder's time: when its last file was written, at the meeting's
+/// end); `days` 0 keeps none. Whatever the meeting: the audio is a copy
+/// for listening, never the record. The ids whose audio went.
+pub fn expire_audio(data: &Path, days: u32, now: std::time::SystemTime) -> Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir(data)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let age = std::time::Duration::from_secs(u64::from(days) * 86_400);
+    let mut expired = Vec::new();
+    for entry in entries {
+        let folder = entry?.path();
+        let Some(id) = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".audio"))
+        else {
+            continue;
+        };
+        let kept = std::fs::metadata(&folder).and_then(|m| m.modified());
+        let old = kept.map_or(true, |at| now.duration_since(at).is_ok_and(|d| d >= age));
+        if days == 0 || old {
+            std::fs::remove_dir_all(&folder)
+                .with_context(|| format!("could not remove {}", folder.display()))?;
+            expired.push(id.to_string());
+        }
     }
     Ok(expired)
 }
@@ -253,7 +298,7 @@ fn trash_dir(data: &Path) -> PathBuf {
     data.join("trash")
 }
 
-/// Moves `from`'s meeting `id` (its file and its screenshots) to `to`.
+/// Moves `from`'s meeting `id` (its file, its screenshots, its audio) to `to`.
 fn move_meeting(from: &Path, to: &Path, id: &str) -> Result<()> {
     let file = path(from, id)?;
     let shots = images(from, id)?;
@@ -262,15 +307,18 @@ fn move_meeting(from: &Path, to: &Path, id: &str) -> Result<()> {
         .with_context(|| format!("could not move {}", file.display()))?;
     // Its summary with it, or made again where it lands.
     let _ = std::fs::rename(summary_path(from, id)?, summary_path(to, id)?);
-    match std::fs::rename(&shots, images(to, id)?) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(e).with_context(|| format!("could not move {}", shots.display()))
+    for (folder, there) in [(shots, images(to, id)?), (audio(from, id)?, audio(to, id)?)] {
+        match std::fs::rename(&folder, there) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("could not move {}", folder.display()));
+            }
+            _ => {}
         }
-        _ => Ok(()),
     }
+    Ok(())
 }
 
-/// Forgets a meeting here, with its screenshots, as the app does: into
+/// Forgets a meeting here, with its screenshots and audio, as the app does: into
 /// `<data>/trash` first, from where `restore` puts it back until `purge`
 /// (or `empty_trash`, at the app's next start) removes it. Its page in
 /// brainy stays.
@@ -290,6 +338,7 @@ pub fn purge(data: &Path, id: &str) -> Result<()> {
     voices::forget_meeting(data, id)?;
     let trash = trash_dir(data);
     let _ = std::fs::remove_dir_all(images(&trash, id)?);
+    let _ = std::fs::remove_dir_all(audio(&trash, id)?);
     let _ = std::fs::remove_file(summary_path(&trash, id)?);
     match std::fs::remove_file(path(&trash, id)?) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -432,6 +481,39 @@ mod tests {
         assert!(!file.exists() && list(&data).unwrap().is_empty());
         restore(&data, "20261027-091500").unwrap();
         assert!(file.exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_audio_goes_after_its_days_or_with_its_meeting() {
+        let data = folder("audio");
+        let kept = meeting("20261127-090000", "2026-11-27T09:00:00+01:00", false);
+        save(&data, &kept).unwrap();
+        let folder = audio(&data, &kept.id).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mic-0.lbo"), "x").unwrap();
+        // It goes to the trash and back with its meeting, and for good
+        // with it.
+        trash(&data, &kept.id).unwrap();
+        assert!(!folder.exists());
+        restore(&data, &kept.id).unwrap();
+        assert!(folder.join("mic-0.lbo").exists());
+        let now = std::time::SystemTime::now();
+        let later = |days: u64| now + std::time::Duration::from_secs(days * 86_400);
+        assert!(expire_audio(&data, 7, later(6)).unwrap().is_empty());
+        assert_eq!(
+            expire_audio(&data, 7, later(8)).unwrap(),
+            std::slice::from_ref(&kept.id)
+        );
+        assert!(!folder.exists());
+        // Its meeting stays whole.
+        assert_eq!(load(&data, &kept.id).unwrap().utterances.len(), 1);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(expire_audio(&data, 0, now).unwrap().len(), 1);
+        std::fs::create_dir_all(&folder).unwrap();
+        trash(&data, &kept.id).unwrap();
+        purge(&data, &kept.id).unwrap();
+        assert!(!audio(&trash_dir(&data), &kept.id).unwrap().exists());
         let _ = std::fs::remove_dir_all(&data);
     }
 
