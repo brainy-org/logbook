@@ -20,6 +20,7 @@ import {
 } from '../lib/api.js';
 import { Markdown } from './Markdown.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
+import { Notice } from './Notice.js';
 
 /** A question and, once back, its answer or why there is none. */
 export interface AskTurn {
@@ -141,11 +142,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                 {!turn.answer && !turn.error && (
                   <p className="animate-pulse text-sm text-neutral-500">{progressText(progress)}</p>
                 )}
-                {turn.error && (
-                  <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">
-                    {turn.error}
-                  </p>
-                )}
+                {turn.error && <Notice tone="error">{turn.error}</Notice>}
                 {turn.answer && (
                   <>
                     <Markdown text={turn.answer.markdown} />
@@ -209,9 +206,10 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
           <button
             type="button"
             aria-label="Ask"
+            title="Ask"
             disabled={!draft.trim() || waiting}
             onClick={() => void send()}
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-fill text-white hover:opacity-90 disabled:opacity-40"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-fill text-accent-fg hover:opacity-90 disabled:opacity-40"
           >
             <ArrowUp className="size-4" />
           </button>

@@ -107,7 +107,7 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
         )}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-2">
-        <h2 className="px-2 pb-2 text-[11px] font-semibold tracking-wide text-neutral-400 uppercase dark:text-neutral-500">
+        <h2 className="px-2 pb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
           Meetings
         </h2>
         {groups.length === 0 && (

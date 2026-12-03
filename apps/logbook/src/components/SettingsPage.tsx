@@ -25,6 +25,7 @@ import {
   primaryButtonClass,
   secondaryButtonSmClass,
 } from './form-styles.js';
+import { Notice } from './Notice.js';
 
 /**
  * Hosted providers with an OpenAI-compatible API, any other at an address
@@ -247,9 +248,7 @@ export function SettingsPage({
         <div className="mx-auto max-w-2xl space-y-10 px-10 pb-24 max-sm:px-4 max-sm:pt-4">
           <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
           {recording && (
-            <p className="rounded-md bg-amber-50 px-3 py-2 text-sm dark:bg-amber-950/30">
-              A meeting is being recorded: changes apply to the next one.
-            </p>
+            <Notice tone="info">A meeting is being recorded: changes apply to the next one.</Notice>
           )}
 
           <Section title="Transcription">
@@ -774,7 +773,7 @@ const KEEP_MONTHS: [number, string][] = [
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-4">
-      <h2 className="text-sm font-semibold tracking-wide text-neutral-500 uppercase">{title}</h2>
+      <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{title}</h2>
       {children}
     </section>
   );
@@ -809,7 +808,7 @@ function Toggle({
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors ${
-          checked ? 'bg-accent-fill' : 'bg-neutral-300 dark:bg-neutral-600'
+          checked ? 'bg-accent-fill' : 'bg-neutral-400 dark:bg-neutral-600'
         }`}
       >
         <span

@@ -3,22 +3,27 @@
 import { Download } from 'lucide-react';
 import { api, size, type ModelsStatus } from '../lib/api.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
+import { Notice } from './Notice.js';
 
 export function ModelsProgress({ status }: { status: ModelsStatus | null }) {
   if (!status || status.state === 'ready') return null;
 
   if (status.state === 'failed') {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-950/40">
-        <span>The download did not finish. Check the connection and try again.</span>
-        <button
-          type="button"
-          className={`${secondaryButtonSmClass} shrink-0 whitespace-nowrap`}
-          onClick={() => void api.loadModels()}
-        >
-          Try again
-        </button>
-      </div>
+      <Notice
+        tone="error"
+        action={
+          <button
+            type="button"
+            className={`${secondaryButtonSmClass} whitespace-nowrap`}
+            onClick={() => void api.loadModels()}
+          >
+            Try again
+          </button>
+        }
+      >
+        The download did not finish. Check the connection and try again.
+      </Notice>
     );
   }
 

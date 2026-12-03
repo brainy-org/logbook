@@ -39,6 +39,7 @@ import {
   secondaryButtonSmClass,
 } from './form-styles.js';
 import { ModelsProgress } from './ModelsProgress.js';
+import { Notice } from './Notice.js';
 import { PendingMeetings } from './PendingMeetings.js';
 
 const MODES: { mode: Mode; label: string; icon: LucideIcon; hears: string }[] = [
@@ -124,7 +125,7 @@ export function Home({
     <div className="flex h-full flex-col">
       <div data-tauri-drag-region className="h-11 shrink-0 max-sm:hidden" />
       <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center-safe overflow-y-auto px-8 pb-16 max-sm:justify-start max-sm:px-4 max-sm:pt-6 max-sm:pb-8">
-        <div className="mb-8 flex size-12 items-center justify-center rounded-2xl bg-accent-fill text-white">
+        <div className="mb-8 flex size-12 items-center justify-center rounded-2xl bg-accent-fill text-accent-fg">
           <AudioLines className="size-6" />
         </div>
         <form onSubmit={start}>
@@ -134,7 +135,7 @@ export function Home({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Meeting title (optional)"
-            className="mb-6 w-full border-none bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-500"
+            className="mb-6 w-full border-none bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
           />
           {android ? (
             <p className={`text-sm ${mutedTextClass}`}>
@@ -192,23 +193,26 @@ export function Home({
           </div>
         )}
         {android && !unrestricted && (
-          <div className="mt-4 flex items-center justify-between gap-3 rounded-md bg-amber-50 px-3 py-2 text-sm max-sm:flex-col max-sm:items-start dark:bg-amber-950/30">
-            <span>
-              Android's battery optimization may stop a long recording with the screen off.
-            </span>
-            <button
-              type="button"
-              className={`${secondaryButtonSmClass} shrink-0 whitespace-nowrap`}
-              onClick={() => void api.askBackground()}
-            >
-              Allow in background
-            </button>
-          </div>
+          <Notice
+            tone="warn"
+            className="mt-4"
+            action={
+              <button
+                type="button"
+                className={`${secondaryButtonSmClass} whitespace-nowrap`}
+                onClick={() => void api.askBackground()}
+              >
+                Allow in background
+              </button>
+            }
+          >
+            Android's battery optimization may stop a long recording with the screen off.
+          </Notice>
         )}
         {(error || failure) && (
-          <p className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">
+          <Notice tone="error" className="mt-4">
             {error || failure}
-          </p>
+          </Notice>
         )}
 
         {s && (
@@ -314,6 +318,7 @@ function Expected({
             <button
               type="button"
               title={`Not ${name}`}
+              aria-label={`Not ${name}`}
               onClick={() => remove(name)}
               className="rounded-full p-0.5 hover:bg-accent/20"
             >

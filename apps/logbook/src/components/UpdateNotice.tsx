@@ -4,6 +4,7 @@
 // look (every few hours) or the next start.
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { iconButtonClass } from './form-styles.js';
 import { api, events, subscribe, type UpdateInfo, type UpdateProgress } from '../lib/api.js';
 
 type Install =
@@ -80,8 +81,9 @@ export function UpdateNotice({
           <button
             type="button"
             aria-label="Later"
+            title="Later"
             onClick={onClose}
-            className="rounded-md px-1.5 py-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            className={iconButtonClass}
           >
             <X className="size-4" />
           </button>

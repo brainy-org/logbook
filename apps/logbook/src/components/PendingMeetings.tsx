@@ -16,6 +16,7 @@ import {
   stepLabel,
 } from '../lib/finishing.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
+import { Disclosure, Notice } from './Notice.js';
 
 /** Rows shown before "and n more". */
 const SHOWN = 3;
@@ -109,7 +110,6 @@ function Row({
   onFinish: () => void;
   onOpenSettings: () => void;
 }) {
-  const [details, setDetails] = useState(false);
   const f: Finishing | null = meeting.finishing;
   // Its title, when, how long; `right`: how far, when it can be told.
   const head = (right?: string) => (
@@ -129,22 +129,12 @@ function Row({
     return (
       <div>
         {heading}
-        <div
-          className={`mt-2 rounded-md px-3 py-2 ${retried ? '' : 'bg-red-50 text-red-600 dark:bg-red-950/40'}`}
-        >
-          <p className="flex items-start gap-2">
-            {retried && <CloudOff className="mt-0.5 size-4 shrink-0 text-amber-600" />}
-            <span>
-              {text}
-              {retried &&
-                f.retryAt &&
-                f.retryAt > now &&
-                ` Trying again in ${countdown(f.retryAt - now)}.`}
-            </span>
-          </p>
-          {hint && <p className="mt-1 text-xs">{hint}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            {f.problem.kind === 'token' ? (
+        <Notice
+          tone={retried ? 'warn' : 'error'}
+          icon={retried ? <CloudOff className="size-4" /> : undefined}
+          className="mt-2"
+          action={
+            f.problem.kind === 'token' ? (
               <button type="button" className={secondaryButtonSmClass} onClick={onOpenSettings}>
                 Open settings
               </button>
@@ -157,21 +147,23 @@ function Row({
               >
                 {asked ? 'Trying…' : retried ? 'Try now' : 'Try again'}
               </button>
-            )}
-            <button
-              type="button"
-              className="text-xs text-accent hover:underline"
-              onClick={() => setDetails(!details)}
-            >
-              {details ? 'Hide details' : 'Details'}
-            </button>
-          </div>
-          {details && (
-            <pre className={`mt-2 text-xs break-words whitespace-pre-wrap ${mutedTextClass}`}>
+            )
+          }
+        >
+          <p>
+            {text}
+            {retried &&
+              f.retryAt &&
+              f.retryAt > now &&
+              ` Trying again in ${countdown(f.retryAt - now)}.`}
+          </p>
+          {hint && <p className="mt-1 text-xs">{hint}</p>}
+          <Disclosure summary="Details" className="mt-2">
+            <pre className={`mt-1 text-xs break-words whitespace-pre-wrap ${mutedTextClass}`}>
               {f.problem.message}
             </pre>
-          )}
-        </div>
+          </Disclosure>
+        </Notice>
       </div>
     );
   }

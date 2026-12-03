@@ -487,7 +487,8 @@ one to release).
 Logbook is under the MIT licence (`LICENSE`).
 
 What it uses: parakeet.cpp and ggml MIT; the server's admin page carries the
-Geist typeface, SIL OFL 1.1 (`crates/server/src/assets/geist-OFL.txt`);
+Geist typeface, SIL OFL 1.1 (`crates/server/src/assets/geist-OFL.txt`),
+and the app the Inter and Geist Mono typefaces, SIL OFL 1.1 (Fontsource);
 the CUDA build of libparakeet carries NVIDIA's cudart and cuBLAS under
 their redistributable EULA. Weights: parakeet-tdt-0.6b-v3 CC-BY-4.0
 (attribution: NVIDIA), Nemotron-3-Diarization OpenMDW-1.1, Silero VAD MIT,

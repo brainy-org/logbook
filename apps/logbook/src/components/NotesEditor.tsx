@@ -140,10 +140,11 @@ function ShotView({ node, selected, extension }: NodeViewProps) {
           type="button"
           contentEditable={false}
           title="Enlarge (Space)"
+          aria-label="Enlarge"
           onClick={() => onZoom({ src, alt })}
-          className="absolute top-1.5 right-1.5 hidden rounded-md bg-black/60 p-1 text-white group-hover:block"
+          className="absolute top-1.5 right-1.5 hidden size-8 items-center justify-center rounded-md bg-black/60 text-white group-hover:flex"
         >
-          <Maximize2 className="size-3.5" />
+          <Maximize2 className="size-4" />
         </button>
       </div>
       {alt && <figcaption contentEditable={false}>{alt}</figcaption>}

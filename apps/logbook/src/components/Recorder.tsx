@@ -26,7 +26,7 @@ import { percent, stepDone, stepLabel } from '../lib/finishing.js';
 import { android } from '../lib/platform.js';
 import { AREA, AREA_KEYS, SCREEN_KEYS } from '../lib/shots.js';
 import { NotesEditor, type NotesHandle } from './NotesEditor.js';
-import { mutedTextClass } from './form-styles.js';
+import { iconButtonClass, mutedTextClass } from './form-styles.js';
 import { ModelsProgress } from './ModelsProgress.js';
 
 interface Props {
@@ -187,8 +187,9 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
           <button
             type="button"
             title={showTranscript ? 'Hide the transcript' : 'Show the transcript'}
+            aria-label={showTranscript ? 'Hide the transcript' : 'Show the transcript'}
             onClick={() => setShowTranscript((v) => !v)}
-            className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            className={iconButtonClass}
           >
             {showTranscript ? (
               <PanelRightClose className="size-4" />
@@ -416,7 +417,7 @@ function LiveTranscript({
               <p
                 className={`max-w-[90%] rounded-2xl px-3 py-1.5 text-sm ${
                   mine
-                    ? 'rounded-br-sm bg-accent-fill text-white'
+                    ? 'rounded-br-sm bg-accent-fill text-accent-fg'
                     : 'rounded-bl-sm bg-white text-neutral-800 shadow-sm dark:bg-neutral-800 dark:text-neutral-200'
                 }`}
               >

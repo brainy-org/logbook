@@ -20,6 +20,7 @@ import {
   type UpdateInfo,
 } from './lib/api.js';
 import { android } from './lib/platform.js';
+import { iconButtonClass } from './components/form-styles.js';
 import { UpdateNotice } from './components/UpdateNotice.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Recorder } from './components/Recorder.js';
@@ -261,6 +262,7 @@ export function App() {
         <button
           type="button"
           aria-label="Meetings, voices and settings"
+          title="Meetings, voices and settings"
           onClick={() => setDrawer(true)}
           className="rounded-md p-2 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
         >
@@ -348,8 +350,9 @@ export function App() {
           <button
             type="button"
             aria-label="Close"
+            title="Close"
             onClick={() => setCallClosed(true)}
-            className="rounded-md px-1.5 py-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            className={iconButtonClass}
           >
             <X className="size-4" />
           </button>

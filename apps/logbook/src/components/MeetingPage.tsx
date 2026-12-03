@@ -12,11 +12,13 @@ import { Markdown } from './Markdown.js';
 import { NotesEditor } from './NotesEditor.js';
 import {
   compactFieldClass,
+  iconButtonClass,
   mutedTextClass,
   primaryButtonSmClass,
-  quietDangerButtonClass,
+  quietDangerIconButtonClass,
   secondaryButtonSmClass,
 } from './form-styles.js';
+import { Notice } from './Notice.js';
 
 type Tab = 'report' | 'notes' | 'transcript';
 
@@ -194,7 +196,8 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
         <button
           type="button"
           title="Delete (⌘⌫)"
-          className={quietDangerButtonClass}
+          aria-label="Delete"
+          className={quietDangerIconButtonClass}
           onClick={onDelete}
         >
           <Trash2 className="size-4" />
@@ -242,46 +245,48 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           />
 
           {notice && (
-            <p className="mt-3 rounded-md bg-accent/10 px-3 py-2 text-sm text-neutral-700 dark:text-neutral-200">
+            <Notice
+              tone="info"
+              className="mt-3"
+              action={
+                doubted && (
+                  <button
+                    type="button"
+                    className={secondaryButtonSmClass}
+                    onClick={() => {
+                      const name = doubted;
+                      api.saveVoice(meeting.id, name).then(
+                        () => {
+                          setDoubted(null);
+                          setNotice(
+                            `${name}'s voice is saved: the next meetings name them by themselves.`,
+                          );
+                        },
+                        (e) => setError(String(e)),
+                      );
+                    }}
+                  >
+                    It is {doubted}: save the voice
+                  </button>
+                )
+              }
+            >
               {notice}{' '}
-              {doubted && (
-                <button
-                  type="button"
-                  className="underline underline-offset-2"
-                  onClick={() => {
-                    const name = doubted;
-                    api.saveVoice(meeting.id, name).then(
-                      () => {
-                        setDoubted(null);
-                        setNotice(
-                          `${name}'s voice is saved: the next meetings name them by themselves.`,
-                        );
-                      },
-                      (e) => setError(String(e)),
-                    );
-                  }}
-                >
-                  It is {doubted}: save the voice
-                </button>
-              )}{' '}
               {meeting.report &&
                 (writing
                   ? 'Writing the report again with the new names…'
                   : 'The report will be written again with the new names.')}
-            </p>
+            </Notice>
           )}
           {error && (
-            <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">
+            <Notice tone="error" className="mt-3">
               {error}
-            </p>
+            </Notice>
           )}
           {meeting.warnings.map((w) => (
-            <p
-              key={w}
-              className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm dark:bg-amber-950/30"
-            >
+            <Notice key={w} tone="warn" className="mt-3">
               {w}
-            </p>
+            </Notice>
           ))}
 
           <nav className="mt-8 mb-5 flex gap-1 border-b border-neutral-200 dark:border-neutral-800">
@@ -302,13 +307,11 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           </nav>
 
           {meeting.expired && (
-            <p
-              className={`mt-3 rounded-md bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-800/60 ${mutedTextClass}`}
-            >
+            <Notice tone="info" className="mt-3">
               Its transcript and screenshots were removed from this computer on{' '}
               {new Date(meeting.expired).toLocaleDateString(undefined, { dateStyle: 'long' })}, as
               the settings ask. The report and the screenshots are on its brainy page.
-            </p>
+            </Notice>
           )}
 
           {tab === 'report' && (
@@ -318,12 +321,10 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
                   text={meeting.report}
                   shots={meeting.expired ? undefined : `meetings/${meeting.id}`}
                 />
+              ) : meeting.reportError ? (
+                <Notice tone="error">The report could not be written: {meeting.reportError}</Notice>
               ) : (
-                <p className={`text-sm ${mutedTextClass}`}>
-                  {meeting.reportError
-                    ? `The report could not be written: ${meeting.reportError}`
-                    : 'No report was asked for this meeting.'}
-                </p>
+                <p className={`text-sm ${mutedTextClass}`}>No report was asked for this meeting.</p>
               )}
               {!meeting.expired && (
                 <button
@@ -635,15 +636,16 @@ function NameHints({
           <button
             type="button"
             title="Not them"
+            aria-label="Not them"
             disabled={busy || saving !== null}
             onClick={() =>
               void answer(h.label, async () =>
                 onChanged(await api.dismissNameHint(meeting.id, h.label)),
               )
             }
-            className="rounded-md px-1.5 py-1 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+            className={iconButtonClass}
           >
-            <X className="size-3.5" />
+            <X className="size-4" />
           </button>
         </div>
       ))}

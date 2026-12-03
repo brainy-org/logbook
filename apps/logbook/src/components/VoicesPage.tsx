@@ -15,9 +15,11 @@ import { api, type MeetingSummary, type Voice } from '../lib/api.js';
 import {
   compactFieldClass,
   fieldClass,
+  iconButtonClass,
   mutedTextClass,
-  quietDangerButtonClass,
+  quietDangerIconButtonClass,
 } from './form-styles.js';
+import { Notice } from './Notice.js';
 
 type Sort = 'heard' | 'name';
 
@@ -159,9 +161,9 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
           </p>
 
           {error && (
-            <p className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/40">
+            <Notice tone="error" className="mt-4">
               {error}
-            </p>
+            </Notice>
           )}
 
           {voices !== null && total === 0 && <Empty here={here} />}
@@ -191,6 +193,7 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                     <button
                       type="button"
                       title="Clear"
+                      aria-label="Clear"
                       onClick={() => {
                         setQuery('');
                         search.current?.focus();
@@ -231,7 +234,7 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                     title="People with less than 30 s of voice from any one meeting"
                     className={`h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap ${
                       weakOnly
-                        ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-300'
+                        ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-300'
                         : 'border-neutral-300 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800'
                     }`}
                   >
@@ -346,7 +349,7 @@ function Row({
             <p className="flex items-center gap-2 text-sm">
               <span className="truncate font-medium">{match}</span>
               {v.weak && (
-                <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
                   Needs more voice
                 </span>
               )}
@@ -389,7 +392,7 @@ function Row({
             title={`Rename ${v.name}`}
             aria-label={`Rename ${v.name}`}
             onClick={() => onEdit(true)}
-            className="h-8 rounded-md px-2.5 text-neutral-700 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-accent dark:text-neutral-300 dark:hover:bg-neutral-800"
+            className={iconButtonClass}
           >
             <Pencil className="size-4" />
           </button>
@@ -398,7 +401,7 @@ function Row({
             title={`Forget ${v.name}'s voice`}
             aria-label={`Forget ${v.name}'s voice`}
             onClick={onForget}
-            className={quietDangerButtonClass}
+            className={quietDangerIconButtonClass}
           >
             <Trash2 className="size-4" />
           </button>
@@ -472,7 +475,7 @@ function Rename({
           title="Save"
           aria-label="Save"
           disabled={!next || !!other || saving}
-          className="rounded-md p-1.5 text-accent hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800"
+          className={`${iconButtonClass} !text-accent`}
         >
           <Check className="size-4" />
         </button>
@@ -481,7 +484,7 @@ function Rename({
           title="Cancel"
           aria-label="Cancel"
           onClick={onCancel}
-          className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          className={iconButtonClass}
         >
           <X className="size-4" />
         </button>
