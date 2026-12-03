@@ -15,6 +15,7 @@ import {
   stepDone,
   stepLabel,
 } from '../lib/finishing.js';
+import { locale, t } from '../lib/i18n.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
 import { Disclosure, Notice } from './Notice.js';
 
@@ -61,7 +62,7 @@ export function PendingMeetings({
   return (
     <div className="mt-8 rounded-lg border border-neutral-200 px-4 py-3 text-sm dark:border-neutral-700">
       {pending.length > 1 && (
-        <p className="mb-3 font-medium">Finishing {pending.length} meetings</p>
+        <p className="mb-3 font-medium">{t('Finishing {n} meetings', { n: pending.length })}</p>
       )}
       {shown.map((p, i) => (
         <div
@@ -83,7 +84,9 @@ export function PendingMeetings({
         </div>
       ))}
       {pending.length > SHOWN && (
-        <p className={`mt-3 text-xs ${mutedTextClass}`}>and {pending.length - SHOWN} more</p>
+        <p className={`mt-3 text-xs ${mutedTextClass}`}>
+          {t('and {n} more', { n: pending.length - SHOWN })}
+        </p>
       )}
     </div>
   );
@@ -114,7 +117,7 @@ function Row({
   // Its title, when, how long; `right`: how far, when it can be told.
   const head = (right?: string) => (
     <p className="flex items-baseline gap-2">
-      <span className="truncate font-medium">{meeting.title?.trim() || 'Untitled meeting'}</span>
+      <span className="truncate font-medium">{meeting.title?.trim() || t('Untitled meeting')}</span>
       <span className={`shrink-0 text-xs ${mutedTextClass}`}>
         {when(meeting.started)} · {minutes(meeting.audioS * 1000)}
       </span>
@@ -136,7 +139,7 @@ function Row({
           action={
             f.problem.kind === 'token' ? (
               <button type="button" className={secondaryButtonSmClass} onClick={onOpenSettings}>
-                Open settings
+                {t('Open settings')}
               </button>
             ) : (
               <button
@@ -145,7 +148,7 @@ function Row({
                 className={secondaryButtonSmClass}
                 onClick={onFinish}
               >
-                {asked ? 'Trying…' : retried ? 'Try now' : 'Try again'}
+                {asked ? t('Trying…') : retried ? t('Try now') : t('Try again')}
               </button>
             )
           }
@@ -155,10 +158,10 @@ function Row({
             {retried &&
               f.retryAt &&
               f.retryAt > now &&
-              ` Trying again in ${countdown(f.retryAt - now)}.`}
+              ' ' + t('Trying again in {time}.', { time: countdown(f.retryAt - now) })}
           </p>
           {hint && <p className="mt-1 text-xs">{hint}</p>}
-          <Disclosure summary="Details" className="mt-2">
+          <Disclosure summary={t('Details')} className="mt-2">
             <pre className={`mt-1 text-xs break-words whitespace-pre-wrap ${mutedTextClass}`}>
               {f.problem.message}
             </pre>
@@ -172,7 +175,7 @@ function Row({
     return (
       <div>
         {heading}
-        <p className={`mt-1 text-xs ${mutedTextClass}`}>Being finished elsewhere</p>
+        <p className={`mt-1 text-xs ${mutedTextClass}`}>{t('Being finished elsewhere')}</p>
       </div>
     );
   }
@@ -185,10 +188,10 @@ function Row({
         <div className={`mt-1 flex items-center justify-between gap-3 text-xs ${mutedTextClass}`}>
           <span>
             {behind
-              ? 'Waiting for the meeting above'
+              ? t('Waiting for the meeting above')
               : f?.active
-                ? 'Starting…'
-                : 'Waiting to be finished'}
+                ? t('Starting…')
+                : t('Waiting to be finished')}
           </span>
           {!behind && !f?.active && (
             <button
@@ -197,7 +200,7 @@ function Row({
               className={`${secondaryButtonSmClass} shrink-0`}
               onClick={onFinish}
             >
-              {asked ? 'Finishing…' : 'Finish now'}
+              {asked ? t('Finishing…') : t('Finish now')}
             </button>
           )}
         </div>
@@ -223,7 +226,9 @@ function Row({
           <Icon className="size-3.5 shrink-0" />
           {stepLabel(step, local)}
         </span>
-        <span className="tabular-nums">{amount ?? `for ${minutes(now - f.since)}`}</span>
+        <span className="tabular-nums">
+          {amount ?? t('for {time}', { time: minutes(now - f.since) })}
+        </span>
       </p>
     </div>
   );
@@ -246,5 +251,5 @@ function icon(step: Step, local: boolean): LucideIcon {
 function when(started: string): string {
   const d = new Date(started);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }

@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "typecheck": "tsc -p tsconfig.json",
+    "i18n:check": "node scripts/i18n-check.mjs",
     "tauri": "tauri",
     "format": "prettier --write src",
     "format:check": "prettier --check src"

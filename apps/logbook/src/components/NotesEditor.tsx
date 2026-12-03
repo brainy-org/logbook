@@ -30,6 +30,7 @@ import type { Node as ProseNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin } from '@tiptap/pm/state';
 import { Maximize2 } from 'lucide-react';
 import { Markdown } from 'tiptap-markdown';
+import { t } from '../lib/i18n.js';
 import { isShot, SCREEN_KEYS, shotUrl } from '../lib/shots.js';
 import { Lightbox } from './Shots.js';
 
@@ -139,8 +140,8 @@ function ShotView({ node, selected, extension }: NodeViewProps) {
         <button
           type="button"
           contentEditable={false}
-          title="Enlarge (Space)"
-          aria-label="Enlarge"
+          title={t('Enlarge (Space)')}
+          aria-label={t('Enlarge')}
           onClick={() => onZoom({ src, alt })}
           className="absolute top-1.5 right-1.5 hidden size-8 items-center justify-center rounded-md bg-black/60 text-white group-hover:flex"
         >
@@ -268,9 +269,9 @@ export const NotesEditor = forwardRef<NotesHandle, Props>(function NotesEditor(
         // line in it: only a line gets text, or the two overlap.
         placeholder: ({ editor, node, pos }) => {
           if (!node.isTextblock) return '';
-          if (node.type.name === 'heading') return 'Heading';
+          if (node.type.name === 'heading') return t('Heading');
           const parent = editor.state.doc.resolve(pos).parent;
-          if (parent.type.name === 'taskItem') return 'To do';
+          if (parent.type.name === 'taskItem') return t('To do');
           return editor.isEmpty ? placeholder : '';
         },
       }),
@@ -364,8 +365,8 @@ export const NotesEditor = forwardRef<NotesHandle, Props>(function NotesEditor(
       <EditorContent editor={editor} className="flex-1" />
       {hints && empty && editable && (
         <p className="mt-2 font-mono text-xs text-neutral-400">
-          -&nbsp; list &nbsp;·&nbsp; []&nbsp; action &nbsp;·&nbsp; #&nbsp; heading &nbsp;·&nbsp;{' '}
-          {SCREEN_KEYS}&nbsp; screenshot
+          -&nbsp; {t('list')} &nbsp;·&nbsp; []&nbsp; {t('action')} &nbsp;·&nbsp; #&nbsp;{' '}
+          {t('heading')} &nbsp;·&nbsp; {SCREEN_KEYS}&nbsp; {t('screenshot')}
         </p>
       )}
       {zoomed && <Lightbox src={zoomed.src} alt={zoomed.alt} onClose={() => setZoomed(null)} />}

@@ -15,6 +15,7 @@
 mod android;
 mod calls;
 mod finisher;
+mod language;
 mod logs;
 mod recorder;
 #[cfg(not(target_os = "android"))]
@@ -750,6 +751,12 @@ fn assign_phrases(
         .map_err(text)
 }
 
+/// The interface's language, the system's: "it" or "en" (language.rs).
+#[tauri::command]
+fn system_language() -> &'static str {
+    language::system().code()
+}
+
 /// Drops the name the meeting suggested for speaker `label`: not theirs.
 #[tauri::command]
 fn dismiss_name_hint(app: State<App>, id: String, label: String) -> Answer<MeetingView> {
@@ -1097,6 +1104,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            system_language,
             phrase_audio,
             get_settings,
             save_settings,

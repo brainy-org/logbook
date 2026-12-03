@@ -1,6 +1,8 @@
 import { StrictMode } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
+import { setLanguage } from './lib/i18n.js';
 import './index.css';
 
 // The system's theme, followed as it changes (index.css's `.dark`).
@@ -20,11 +22,18 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
 });
 
-const root = document.getElementById('root');
-if (root) {
-  createRoot(root).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
-}
+// The system's language, before anything is drawn: the webview's own
+// (`navigator.language`) is the app bundle's, English, whatever the system's.
+void invoke<string>('system_language')
+  .catch(() => navigator.language)
+  .then((language) => {
+    setLanguage(language);
+    const root = document.getElementById('root');
+    if (root) {
+      createRoot(root).render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      );
+    }
+  });

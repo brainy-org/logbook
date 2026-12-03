@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { ArrowUp, ExternalLink, FileText, SquarePen } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { android } from '../lib/platform.js';
+import { locale, t } from '../lib/i18n.js';
 import {
   api,
   events,
@@ -33,20 +34,23 @@ export interface AskTurn {
 function shortDate(date: string): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const d = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(date);
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /** Where the answer is, in words. */
 function progressText(p: AskProgress | null): string {
   switch (p?.step) {
     case 'reading':
-      return `Reading the meetings: ${p.done} of ${p.total}`;
+      return t('Reading the meetings: {done} of {total}', { done: p.done, total: p.total });
     case 'notes':
-      return `Many meetings: taking notes, part ${Math.min(p.done + 1, p.total)} of ${p.total}`;
+      return t('Many meetings: taking notes, part {part} of {total}', {
+        part: Math.min(p.done + 1, p.total),
+        total: p.total,
+      });
     case 'answering':
-      return 'Writing the answer…';
+      return t('Writing the answer…');
     default:
-      return 'Looking for the meetings…';
+      return t('Looking for the meetings…');
   }
 }
 
@@ -115,7 +119,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
           >
             <span className="flex items-center gap-1.5">
               <SquarePen className="size-3.5" />
-              New conversation
+              {t('New conversation')}
             </span>
           </button>
         )}
@@ -124,10 +128,11 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
         <div className="mx-auto max-w-2xl px-10 pb-6 max-sm:px-4">
           {turns.length === 0 && (
             <div className="pt-[18vh]">
-              <h1 className="text-2xl font-semibold tracking-tight">Ask your meetings</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">{t('Ask your meetings')}</h1>
               <p className={`mt-2 text-sm ${mutedTextClass}`}>
-                Ask about what was said, decided or left to do. The answer comes from the
-                meetings&apos; reports in brainy, written by the language model in your settings.
+                {t(
+                  "Ask about what was said, decided or left to do. The answer comes from the meetings' reports in brainy, written by the language model in your settings.",
+                )}
               </p>
             </div>
           )}
@@ -156,7 +161,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                               <button
                                 type="button"
                                 onClick={() => open(s)}
-                                title={meeting ? 'Open the meeting' : 'Open in brainy'}
+                                title={meeting ? t('Open the meeting') : t('Open in brainy')}
                                 className="flex max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-900"
                               >
                                 <span className="tabular-nums text-neutral-500">[{s.n}]</span>
@@ -175,7 +180,7 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                     )}
                     {turn.answer.looked && (
                       <p className="mt-2 px-1.5 text-xs text-neutral-500">
-                        Looked at {turn.answer.looked}
+                        {t('Looked at {what}', { what: turn.answer.looked })}
                       </p>
                     )}
                   </>
@@ -199,14 +204,14 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
                 void send();
               }
             }}
-            placeholder="What do we have to do on the release next time?"
-            aria-label="Your question"
+            placeholder={t('What do we have to do on the release next time?')}
+            aria-label={t('Your question')}
             className="field-sizing-content max-h-40 min-h-7 flex-1 resize-none bg-transparent px-1.5 py-1 text-sm outline-none"
           />
           <button
             type="button"
-            aria-label="Ask"
-            title="Ask"
+            aria-label={t('Ask')}
+            title={t('Ask')}
             disabled={!draft.trim() || waiting}
             onClick={() => void send()}
             className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-fill text-accent-fg hover:opacity-90 disabled:opacity-40"

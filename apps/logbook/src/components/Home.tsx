@@ -32,6 +32,7 @@ import {
   type Voice,
 } from '../lib/api.js';
 import { android } from '../lib/platform.js';
+import { t } from '../lib/i18n.js';
 import {
   compactFieldClass,
   mutedTextClass,
@@ -42,19 +43,20 @@ import { ModelsProgress } from './ModelsProgress.js';
 import { Notice } from './Notice.js';
 import { PendingMeetings } from './PendingMeetings.js';
 
-const MODES: { mode: Mode; label: string; icon: LucideIcon; hears: string }[] = [
-  { mode: 'call', label: 'Call', icon: Monitor, hears: 'Your microphone and the call' },
+/** The modes, in the interface's language: read when drawn. */
+const modes = (): { mode: Mode; label: string; icon: LucideIcon; hears: string }[] => [
+  { mode: 'call', label: t('Call'), icon: Monitor, hears: t('Your microphone and the call') },
   {
     mode: 'room',
-    label: 'In the room',
+    label: t('In the room'),
     icon: Users,
-    hears: 'The voices around this computer, told apart',
+    hears: t('The voices around this computer, told apart'),
   },
   {
     mode: 'roomCall',
-    label: 'Room + call',
+    label: t('Room + call'),
     icon: MonitorSpeaker,
-    hears: 'The voices around this computer, told apart, and the call',
+    hears: t('The voices around this computer, told apart, and the call'),
   },
 ];
 
@@ -116,10 +118,11 @@ export function Home({
 
   const s = settings?.settings;
   const local = !android && s?.transcription === 'local';
-  const here = android ? 'this phone' : 'this computer';
+  const here = android ? t('this phone') : t('this computer');
   const report = s?.model.report;
   const lastWarning = [...logs].reverse().find((l) => l.warning);
-  const current = MODES.find((m) => m.mode === mode)!;
+  const all = modes();
+  const current = all.find((m) => m.mode === mode)!;
 
   return (
     <div className="flex h-full flex-col">
@@ -134,21 +137,23 @@ export function Home({
             autoFocus={!android}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Meeting title (optional)"
+            placeholder={t('Meeting title (optional)')}
             className="mb-6 w-full border-none bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
           />
           {android ? (
             <p className={`text-sm ${mutedTextClass}`}>
-              The voices around this phone, told apart. It keeps recording with the screen off.
+              {t(
+                'The voices around this phone, told apart. It keeps recording with the screen off.',
+              )}
             </p>
           ) : (
             <>
               <div
                 role="radiogroup"
-                aria-label="Meeting"
+                aria-label={t('Meeting')}
                 className="inline-flex h-8 items-center gap-0.5 rounded-md border border-neutral-200 bg-neutral-100 p-0.5 dark:border-neutral-700 dark:bg-neutral-800/60"
               >
-                {MODES.map(({ mode: m, label, icon: Icon }) => (
+                {all.map(({ mode: m, label, icon: Icon }) => (
                   <button
                     key={m}
                     type="button"
@@ -183,7 +188,7 @@ export function Home({
           >
             <span className="flex items-center gap-2">
               <Mic className="size-4" />
-              {starting ? 'Starting…' : 'Start recording'}
+              {starting ? t('Starting…') : t('Start recording')}
             </span>
           </button>
         </form>
@@ -202,11 +207,11 @@ export function Home({
                 className={`${secondaryButtonSmClass} whitespace-nowrap`}
                 onClick={() => void api.askBackground()}
               >
-                Allow in background
+                {t('Allow in background')}
               </button>
             }
           >
-            Android's battery optimization may stop a long recording with the screen off.
+            {t("Android's battery optimization may stop a long recording with the screen off.")}
           </Notice>
         )}
         {(error || failure) && (
@@ -220,24 +225,30 @@ export function Home({
             <li className="flex items-center gap-2">
               {local ? <Laptop className="size-4" /> : <Server className="size-4" />}
               {local
-                ? 'Transcribed on this computer'
-                : `Transcribed on the server at ${s.serverUrl}`}
+                ? t('Transcribed on this computer')
+                : t('Transcribed on the server at {url}', { url: s.serverUrl })}
             </li>
             <li className="flex items-center gap-2">
               <Cloud className="size-4" />
               {s.brainy.enabled
-                ? `Written to brainy${s.brainy.parent ? `, under ${s.brainy.parent}` : ''}`
-                : `Kept on ${here} only (brainy is off)`}
+                ? s.brainy.parent
+                  ? t('Written to brainy, under {parent}', { parent: s.brainy.parent })
+                  : t('Written to brainy')
+                : t('Kept on {device} only (brainy is off)', { device: here })}
             </li>
             <li className="flex items-center gap-2">
               <FileText className="size-4" />
               {!report
-                ? 'No report'
-                : `Report by ${local ? s.model.name || 'the model in settings' : "the server's model"}`}
+                ? t('No report')
+                : local
+                  ? s.model.name
+                    ? t('Report by {model}', { model: s.model.name })
+                    : t('Report by the model in settings')
+                  : t("Report by the server's model")}
             </li>
             <li className="flex items-center gap-2">
               <NotebookPen className="size-4" />
-              Write notes as you go: the report builds on them
+              {t('Write notes as you go: the report builds on them')}
             </li>
             <li>
               <button
@@ -245,7 +256,7 @@ export function Home({
                 onClick={onOpenSettings}
                 className="text-accent hover:underline"
               >
-                Change in settings
+                {t('Change in settings')}
               </button>
             </li>
           </ul>
@@ -254,13 +265,15 @@ export function Home({
         <PendingMeetings
           pending={pending}
           device={here}
-          server={s?.serverUrl ?? 'the server'}
+          server={s?.serverUrl ?? t('the server')}
           local={local}
           onFinish={onFinishPending}
           onOpenSettings={onOpenSettings}
         />
         {lastWarning && !failure && models?.state !== 'failed' && (
-          <p className={`mt-6 text-xs ${mutedTextClass}`}>Last message: {lastWarning.message}</p>
+          <p className={`mt-6 text-xs ${mutedTextClass}`}>
+            {t('Last message: {message}', { message: lastWarning.message })}
+          </p>
         )}
       </div>
     </div>
@@ -302,11 +315,11 @@ function Expected({
 
   return (
     <div className="mt-6">
-      <p className="text-sm font-medium">Who is expected?</p>
+      <p className="text-sm font-medium">{t('Who is expected?')}</p>
       <p className={`mt-0.5 text-xs ${mutedTextClass}`}>
         {expected.length === 0
-          ? 'Optional: speakers are named from every voice known.'
-          : 'Speakers are named from these voices only.'}
+          ? t('Optional: speakers are named from every voice known.')
+          : t('Speakers are named from these voices only.')}
       </p>
       <div className="relative mt-2 flex flex-wrap items-center gap-1.5">
         {expected.map((name) => (
@@ -317,8 +330,8 @@ function Expected({
             {name}
             <button
               type="button"
-              title={`Not ${name}`}
-              aria-label={`Not ${name}`}
+              title={t('Not {name}', { name })}
+              aria-label={t('Not {name}', { name })}
               onClick={() => remove(name)}
               className="rounded-full p-0.5 hover:bg-accent/20"
             >
@@ -352,7 +365,7 @@ function Expected({
                 setOpen(false);
               }
             }}
-            placeholder={expected.length === 0 ? 'Add a name' : 'Add another'}
+            placeholder={expected.length === 0 ? t('Add a name') : t('Add another')}
             className={`${compactFieldClass} w-44`}
           />
           {open && matches.length > 0 && (

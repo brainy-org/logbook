@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, Play, RefreshCw, Send, Square, Trash2, UserRound, X } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api, clock, duration, type MeetingView } from '../lib/api.js';
+import { locale, t } from '../lib/i18n.js';
 import { Markdown } from './Markdown.js';
 import { NotesEditor } from './NotesEditor.js';
 import {
@@ -141,7 +142,8 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
       const m = await api.sendToBrainy(meeting.id);
       setMeeting(m);
       onChanged();
-      if (m.reportError) setError(`On brainy, without the report: ${m.reportError}`);
+      if (m.reportError)
+        setError(t('On brainy, without the report: {error}', { error: m.reportError }));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -177,7 +179,7 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           >
             <span className="flex items-center gap-1.5">
               <Send className="size-3.5" />
-              {sending ? 'Sending…' : 'Send to brainy'}
+              {sending ? t('Sending…') : t('Send to brainy')}
             </span>
           </button>
         )}
@@ -189,14 +191,14 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           >
             <span className="flex items-center gap-1.5">
               <ExternalLink className="size-3.5" />
-              Open in brainy
+              {t('Open in brainy')}
             </span>
           </button>
         )}
         <button
           type="button"
-          title="Delete (⌘⌫)"
-          aria-label="Delete"
+          title={t('Delete (⌘⌫)')}
+          aria-label={t('Delete')}
           className={quietDangerIconButtonClass}
           onClick={onDelete}
         >
@@ -217,7 +219,7 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
             onError={setError}
           />
           <p className={`mt-1 text-sm ${mutedTextClass}`}>
-            {started.toLocaleString(undefined, {
+            {started.toLocaleString(locale(), {
               weekday: 'long',
               day: 'numeric',
               month: 'long',
@@ -259,14 +261,19 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
                         () => {
                           setDoubted(null);
                           setNotice(
-                            `${name}'s voice is saved: the next meetings name them by themselves.`,
+                            t(
+                              "{name}'s voice is saved: the next meetings name them by themselves.",
+                              {
+                                name,
+                              },
+                            ),
                           );
                         },
                         (e) => setError(String(e)),
                       );
                     }}
                   >
-                    It is {doubted}: save the voice
+                    {t('It is {name}: save the voice', { name: doubted })}
                   </button>
                 )
               }
@@ -274,8 +281,8 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
               {notice}{' '}
               {meeting.report &&
                 (writing
-                  ? 'Writing the report again with the new names…'
-                  : 'The report will be written again with the new names.')}
+                  ? t('Writing the report again with the new names…')
+                  : t('The report will be written again with the new names.'))}
             </Notice>
           )}
           {error && (
@@ -290,27 +297,32 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
           ))}
 
           <nav className="mt-8 mb-5 flex gap-1 border-b border-neutral-200 dark:border-neutral-800">
-            {(['report', 'notes', 'transcript'] as const).map((t) => (
+            {(['report', 'notes', 'transcript'] as const).map((name) => (
               <button
-                key={t}
+                key={name}
                 type="button"
-                onClick={() => setTab(t)}
-                className={`-mb-px border-b-2 px-3 pb-2 text-sm capitalize ${
-                  tab === t
+                onClick={() => setTab(name)}
+                className={`-mb-px border-b-2 px-3 pb-2 text-sm ${
+                  tab === name
                     ? 'border-accent font-medium text-neutral-900 dark:text-neutral-100'
                     : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
                 }`}
               >
-                {t}
+                {name === 'report' ? t('Report') : name === 'notes' ? t('Notes') : t('Transcript')}
               </button>
             ))}
           </nav>
 
           {meeting.expired && (
             <Notice tone="info" className="mt-3">
-              Its transcript and screenshots were removed from this computer on{' '}
-              {new Date(meeting.expired).toLocaleDateString(undefined, { dateStyle: 'long' })}, as
-              the settings ask. The report and the screenshots are on its brainy page.
+              {t(
+                'Its transcript and screenshots were removed from this computer on {date}, as the settings ask. The report and the screenshots are on its brainy page.',
+                {
+                  date: new Date(meeting.expired).toLocaleDateString(locale(), {
+                    dateStyle: 'long',
+                  }),
+                },
+              )}
             </Notice>
           )}
 
@@ -322,9 +334,13 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
                   shots={meeting.expired ? undefined : `meetings/${meeting.id}`}
                 />
               ) : meeting.reportError ? (
-                <Notice tone="error">The report could not be written: {meeting.reportError}</Notice>
+                <Notice tone="error">
+                  {t('The report could not be written: {error}', { error: meeting.reportError })}
+                </Notice>
               ) : (
-                <p className={`text-sm ${mutedTextClass}`}>No report was asked for this meeting.</p>
+                <p className={`text-sm ${mutedTextClass}`}>
+                  {t('No report was asked for this meeting.')}
+                </p>
               )}
               {!meeting.expired && (
                 <button
@@ -335,7 +351,11 @@ export function MeetingPage({ id, onDelete, onChanged, listedTitle, brainy }: Pr
                 >
                   <span className="flex items-center gap-1.5">
                     <RefreshCw className={`size-3.5 ${writing ? 'animate-spin' : ''}`} />
-                    {writing ? 'Writing…' : meeting.report ? 'Write it again' : 'Write the report'}
+                    {writing
+                      ? t('Writing…')
+                      : meeting.report
+                        ? t('Write it again')
+                        : t('Write the report')}
                   </span>
                 </button>
               )}
@@ -421,11 +441,14 @@ function NameForm({
   const others = meeting.speakers.map((s) => s.label).filter((l) => l !== label && l !== UNKNOWN);
   const query = name.trim().toLowerCase();
   const suggestions = [
-    ...candidates.map((n) => ({ name: n, note: 'voice close' })),
+    ...candidates.map((n) => ({ name: n, note: t('voice close') })),
     ...known
       .filter((n) => !candidates.includes(n) && !others.includes(n))
       .map((n) => ({ name: n, note: null })),
-    ...others.map((n) => ({ name: n, note: phrases ? 'in this meeting' : 'same speaker' })),
+    ...others.map((n) => ({
+      name: n,
+      note: phrases ? t('in this meeting') : t('same speaker'),
+    })),
   ]
     .sort((a, b) => (phrases ? Number(b.note !== null) - Number(a.note !== null) : 0))
     .filter((v) => v.name.toLowerCase().includes(query));
@@ -438,8 +461,14 @@ function NameForm({
     try {
       if (phrases) {
         const m = await api.assignPhrases(meeting.id, phrases, name.trim());
-        const what = phrases.length === 1 ? 'This phrase is' : 'These phrases are';
-        onRenamed(m, `${what} now ${name.trim()}'s.`, null);
+        const to = name.trim();
+        onRenamed(
+          m,
+          phrases.length === 1
+            ? t("This phrase is now {name}'s.", { name: to })
+            : t("These phrases are now {name}'s.", { name: to }),
+          null,
+        );
         return;
       }
       const done = await renameSpeaker(meeting.id, label, name.trim());
@@ -482,7 +511,7 @@ function NameForm({
               else onCancel();
             }
           }}
-          placeholder={phrases ? 'Who said this?' : `Who is ${label}?`}
+          placeholder={phrases ? t('Who said this?') : t('Who is {label}?', { label })}
           className={`${compactFieldClass} w-52`}
         />
         {open && suggestions.length > 0 && (
@@ -516,10 +545,10 @@ function NameForm({
         disabled={saving || busy || !name.trim()}
         className={primaryButtonSmClass}
       >
-        {saving ? 'Saving…' : 'Name'}
+        {saving ? t('Saving…') : t('Name')}
       </button>
       <button type="button" className={secondaryButtonSmClass} onClick={onCancel}>
-        Cancel
+        {t('Cancel')}
       </button>
     </form>
   );
@@ -563,7 +592,9 @@ function Speakers({
             key={s.label}
             type="button"
             disabled={!nameable(meeting, s.label)}
-            title={nameable(meeting, s.label) ? `Give ${s.label} a name` : undefined}
+            title={
+              nameable(meeting, s.label) ? t('Give {label} a name', { label: s.label }) : undefined
+            }
             onClick={() => onNaming({ label: s.label, at: 'chips' })}
             className="flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1 text-sm enabled:hover:border-accent enabled:hover:text-accent disabled:cursor-default dark:border-neutral-700"
           >
@@ -585,19 +616,30 @@ async function renameSpeaker(id: string, from: string, to: string) {
   const { renamed, meeting } = await api.renameSpeaker(id, from, to);
   if (renamed.merged && !renamed.enrolled && !renamed.voice_doubt && !renamed.voice_error) {
     // Joined to a speaker still to name: no person's voice to save.
-    return { meeting, message: `${from} and ${to} are one speaker now.`, doubted: null };
+    return {
+      meeting,
+      message: t('{from} and {to} are one speaker now.', { from, to }),
+      doubted: null,
+    };
   }
   const voice = renamed.enrolled
-    ? `Their voice is saved: the next meetings name ${renamed.enrolled.name} by themselves` +
-      (renamed.enrolled.seconds < 30
-        ? ' (from little speech: naming them again in another meeting helps).'
-        : '.')
+    ? renamed.enrolled.seconds < 30
+      ? t(
+          'Their voice is saved: the next meetings name {name} by themselves (from little speech: naming them again in another meeting helps).',
+          { name: renamed.enrolled.name },
+        )
+      : t('Their voice is saved: the next meetings name {name} by themselves.', {
+          name: renamed.enrolled.name,
+        })
     : renamed.voice_doubt
-      ? `Their voice is not saved: ${renamed.voice_doubt}.`
-      : `Their voice is not saved (${renamed.voice_error}).`;
+      ? t('Their voice is not saved: {reason}.', { reason: renamed.voice_doubt })
+      : t('Their voice is not saved ({error}).', { error: renamed.voice_error ?? '' });
+  const done = renamed.merged
+    ? t('{from} and {to} are one speaker now.', { from, to })
+    : t('{from} is now {to}.', { from, to });
   return {
     meeting,
-    message: `${renamed.merged ? `${from} and ${to} are one speaker now` : `${from} is now ${to}`}. ${voice}`,
+    message: `${done} ${voice}`,
     doubted: renamed.voice_doubt ? to : null,
   };
 }
@@ -641,7 +683,7 @@ function NameHints({
           className="flex items-start gap-3 rounded-md border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800"
         >
           <p className="min-w-0 flex-1">
-            <span className="font-medium">{h.label}</span> may be{' '}
+            <span className="font-medium">{h.label}</span> {t('may be')}{' '}
             <span className="font-medium">{h.name}</span>
             <span className={`block text-xs ${mutedTextClass}`}>“{h.quote}”</span>
           </p>
@@ -656,12 +698,12 @@ function NameHints({
             }
             className={secondaryButtonSmClass}
           >
-            Name them {h.name}
+            {t('Name them {name}', { name: h.name })}
           </button>
           <button
             type="button"
-            title="Not them"
-            aria-label="Not them"
+            title={t('Not them')}
+            aria-label={t('Not them')}
             disabled={busy || saving !== null}
             onClick={() =>
               void answer(h.label, async () =>
@@ -737,10 +779,14 @@ function Title({
         }
       }}
       disabled={busy || saving}
+      // The title a meeting given none gets from the client (meeting.rs),
+      // in English like the transcript's labels: data, not interface.
       placeholder={`Meeting ${meeting.started.slice(0, 16).replace('T', ' ')}`}
-      aria-label="Title"
+      aria-label={t('Title')}
       title={
-        meeting.page ? "The meeting's title: the page in brainy takes it" : "The meeting's title"
+        meeting.page
+          ? t("The meeting's title: the page in brainy takes it")
+          : t("The meeting's title")
       }
       className="w-full bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 disabled:opacity-100"
     />
@@ -763,7 +809,7 @@ function Notes({ meeting, onSaved }: { meeting: MeetingView; onSaved: (notes: st
   return (
     <>
       <p className={`mb-4 text-xs ${mutedTextClass}`}>
-        Edits are saved on this computer. The report and the brainy page are not rewritten.
+        {t('Edits are saved on this computer. The report and the brainy page are not rewritten.')}
       </p>
       <NotesEditor
         key={meeting.id}
@@ -775,7 +821,7 @@ function Notes({ meeting, onSaved }: { meeting: MeetingView; onSaved: (notes: st
           timer.current = window.setTimeout(save, SAVE_DELAY_MS);
         }}
         onBlur={save}
-        placeholder="No notes were taken during this meeting. You can add some here."
+        placeholder={t('No notes were taken during this meeting. You can add some here.')}
       />
     </>
   );
@@ -809,20 +855,20 @@ function Transcript({
 }) {
   const player = usePhrasePlayer(meeting.id, onError);
   if (meeting.expired) {
-    return <p className={`text-sm ${mutedTextClass}`}>Removed from this computer.</p>;
+    return <p className={`text-sm ${mutedTextClass}`}>{t('Removed from this computer.')}</p>;
   }
   if (meeting.turns.length === 0) {
-    return <p className={`text-sm ${mutedTextClass}`}>Nothing was said.</p>;
+    return <p className={`text-sm ${mutedTextClass}`}>{t('Nothing was said.')}</p>;
   }
   return (
     <div className="space-y-4">
-      {meeting.turns.map((t, i) => (
+      {meeting.turns.map((turn, i) => (
         <div key={i}>
           {naming?.at === `turn-${i}` ? (
             <NameForm
               meeting={meeting}
-              label={t.label}
-              phrases={t.byHand ? t.phrases.map((p) => p.index) : undefined}
+              label={turn.label}
+              phrases={turn.byHand ? turn.phrases.map((p) => p.index) : undefined}
               busy={busy}
               onRenamed={onRenamed}
               onCancel={() => onNaming(null)}
@@ -830,23 +876,27 @@ function Transcript({
             />
           ) : (
             <p className="text-sm">
-              {(t.byHand ? meeting.expired === null : nameable(meeting, t.label)) ? (
+              {(turn.byHand ? meeting.expired === null : nameable(meeting, turn.label)) ? (
                 <button
                   type="button"
-                  title={t.byHand ? 'Say who said this' : `Give ${t.label} a name`}
-                  onClick={() => onNaming({ label: t.label, at: `turn-${i}` })}
+                  title={
+                    turn.byHand
+                      ? t('Say who said this')
+                      : t('Give {label} a name', { label: turn.label })
+                  }
+                  onClick={() => onNaming({ label: turn.label, at: `turn-${i}` })}
                   className="font-semibold decoration-dotted underline-offset-4 hover:text-accent hover:underline"
                 >
-                  {t.label}
+                  {turn.label}
                 </button>
               ) : (
-                <span className="font-semibold">{t.label}</span>
+                <span className="font-semibold">{turn.label}</span>
               )}{' '}
-              <span className="font-mono text-xs text-neutral-500">{clock(t.start)}</span>
+              <span className="font-mono text-xs text-neutral-500">{clock(turn.start)}</span>
             </p>
           )}
-          {t.phrases.map((p, j) => {
-            const previous = t.phrases[j - 1];
+          {turn.phrases.map((p, j) => {
+            const previous = turn.phrases[j - 1];
             const pause = previous !== undefined && p.start - previous.end > PAUSE_S;
             const key = `${i}-${j}`;
             const playing = player.playing === key;
@@ -862,8 +912,8 @@ function Transcript({
                     <button
                       type="button"
                       onClick={() => (playing ? player.stop() : player.play(key, p))}
-                      aria-label={playing ? 'Stop' : 'Listen'}
-                      title={playing ? 'Stop' : 'Listen'}
+                      aria-label={playing ? t('Stop') : t('Listen')}
+                      title={playing ? t('Stop') : t('Listen')}
                       className={`ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded align-[-3px] text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900 focus:opacity-100 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 ${playing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                     >
                       {playing ? <Square size={11} /> : <Play size={12} />}

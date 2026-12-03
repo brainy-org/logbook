@@ -33,6 +33,25 @@ builds for Android, as a recorder for a server ("Android" below).
 | `src/lib/platform.ts` | `android`: what the pages hide or say otherwise on a phone |
 | `src/components/SettingsPage.tsx` | the settings (Calls, macOS and Windows only: noticed, and recorded at once; brainy's account: Sign in with brainy (it saves the settings first: the sign-in is for the address saved) or Sign out, a personal token on Android; brainy's parent page, checked by "Save and check": `check_brainy` resolves it; the language model of the report (and of Ask: shown with a server too when brainy is on, since a server writes the reports but never answers Ask): a provider, its address kept and the provider read back from it, then one of the models it lists at `/models`: `list_models`, engine `llm::models`; or the claude or codex CLI, `model.provider`, whose `list_models` is the sign-in check, run when it is chosen and when the page opens), how many voices are known by name with a link to their page, the data folder; desktop: the version and Check for updates |
 
+## Language
+
+The interface speaks the system's language: Italian when the system's
+first language is Italian, English otherwise, read once at the start
+(`src-tauri/src/language.rs`, `sys-locale`; the `system_language`
+command). The pages ask before the first is drawn (`main.tsx`): the
+webview's own `navigator.language` is the bundle's, English, whatever the
+system's. Every text a page shows goes through `t()` (`src/lib/i18n.ts`)
+with its English as the key and `{name}` placeholders, never a template
+literal or pieces joined, and is called while drawing, never in a
+module-level constant (made before the language is known); dates take
+`locale()`. The Italian is in `src/i18n/it/*.json`, one file per group of
+pages; a text missing there shows in English, and `pnpm i18n:check` lists
+the missing, the unused and the placeholders that differ. The call's
+notifications are made in Rust in both languages (`calls.rs`). What is
+not the interface stays as it is: transcripts, reports, the speaker
+labels ("Speaker 2", "Unknown speaker", made by the client and compared by
+the pages), errors from the Rust side, the logs.
+
 ## Traps
 
 - **What a meeting does is decided in crates/client** (`meeting.rs`):

@@ -20,6 +20,7 @@ import {
   type UpdateInfo,
 } from './lib/api.js';
 import { android } from './lib/platform.js';
+import { t } from './lib/i18n.js';
 import { iconButtonClass } from './components/form-styles.js';
 import { UpdateNotice } from './components/UpdateNotice.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -261,8 +262,8 @@ export function App() {
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 px-2 sm:hidden dark:border-neutral-800">
         <button
           type="button"
-          aria-label="Meetings, voices and settings"
-          title="Meetings, voices and settings"
+          aria-label={t('Meetings, voices and settings')}
+          title={t('Meetings, voices and settings')}
           onClick={() => setDrawer(true)}
           className="rounded-md p-2 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
         >
@@ -271,8 +272,8 @@ export function App() {
         <span className="truncate text-sm font-medium">
           {recorder
             ? recorder.phase === 'finishing'
-              ? 'Finishing…'
-              : recorder.title || recorder.call || 'Recording'
+              ? t('Finishing…')
+              : recorder.title || recorder.call || t('Recording')
             : 'Logbook'}
         </span>
       </div>
@@ -303,15 +304,15 @@ export function App() {
           className="fixed bottom-14 left-2 z-50 flex w-56 items-start gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg max-sm:inset-x-3 max-sm:bottom-3 max-sm:w-auto dark:border-neutral-700 dark:bg-neutral-900"
         >
           <div className="min-w-0 flex-1">
-            <p>Meeting deleted from this computer.</p>
-            <p className="text-xs text-neutral-500">Its brainy page stays.</p>
+            <p>{t('Meeting deleted from this computer.')}</p>
+            <p className="text-xs text-neutral-500">{t('Its brainy page stays.')}</p>
           </div>
           <button
             type="button"
             onClick={() => void undo()}
             className="rounded-md px-2 py-1 font-medium text-accent hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
-            Undo
+            {t('Undo')}
           </button>
         </div>
       )}
@@ -322,20 +323,22 @@ export function App() {
         >
           <div className="min-w-0 flex-1">
             <p>
-              {call.title ? `${call.app} call started: ${call.title}` : `${call.app} call started.`}
+              {call.title
+                ? t('{app} call started: {title}', { app: call.app, title: call.title })
+                : t('{app} call started.', { app: call.app })}
             </p>
             <p className="text-xs text-neutral-500">
-              Record it to transcribe it; it stops on its own when the call ends.
+              {t('Record it to transcribe it; it stops on its own when the call ends.')}
             </p>
             {call.notificationsOff && (
               <p className="mt-1 text-xs text-neutral-500">
-                Notifications are off for Logbook, so it can tell you of a call only here.{' '}
+                {t('Notifications are off for Logbook, so it can tell you of a call only here.')}{' '}
                 <button
                   type="button"
                   onClick={() => void api.openNotificationSettings()}
                   className="font-medium text-accent hover:underline"
                 >
-                  Turn them on
+                  {t('Turn them on')}
                 </button>
               </p>
             )}
@@ -345,12 +348,12 @@ export function App() {
             onClick={() => void recordCall()}
             className="rounded-md px-2 py-1 font-medium text-accent hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
-            Record
+            {t('Record')}
           </button>
           <button
             type="button"
-            aria-label="Close"
-            title="Close"
+            aria-label={t('Close')}
+            title={t('Close')}
             onClick={() => setCallClosed(true)}
             className={iconButtonClass}
           >

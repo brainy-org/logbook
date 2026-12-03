@@ -2,6 +2,7 @@
 // then loaded. Nothing once it is ready, or with a server.
 import { Download } from 'lucide-react';
 import { api, size, type ModelsStatus } from '../lib/api.js';
+import { t } from '../lib/i18n.js';
 import { mutedTextClass, secondaryButtonSmClass } from './form-styles.js';
 import { Notice } from './Notice.js';
 
@@ -18,11 +19,11 @@ export function ModelsProgress({ status }: { status: ModelsStatus | null }) {
             className={`${secondaryButtonSmClass} whitespace-nowrap`}
             onClick={() => void api.loadModels()}
           >
-            Try again
+            {t('Try again')}
           </button>
         }
       >
-        The download did not finish. Check the connection and try again.
+        {t('The download did not finish. Check the connection and try again.')}
       </Notice>
     );
   }
@@ -36,7 +37,7 @@ export function ModelsProgress({ status }: { status: ModelsStatus | null }) {
       <div className="flex items-center gap-2">
         <Download className="size-4 shrink-0 text-accent" />
         <span className="font-medium">
-          {share !== null ? 'Getting the transcription ready' : 'Almost ready…'}
+          {share !== null ? t('Getting the transcription ready') : t('Almost ready…')}
         </span>
         {share !== null && (
           <span className="ml-auto font-mono text-xs tabular-nums">{Math.floor(share * 100)}%</span>
@@ -52,9 +53,9 @@ export function ModelsProgress({ status }: { status: ModelsStatus | null }) {
         // The words stay put and the numbers keep their width: only the
         // digits change as the bytes arrive.
         <p className={`mt-1.5 flex justify-between gap-3 text-xs ${mutedTextClass}`}>
-          <span>Only the first time</span>
+          <span>{t('Only the first time')}</span>
           <span className="tabular-nums">
-            {size(status.done)} of {size(status.total)}
+            {t('{done} of {total}', { done: size(status.done), total: size(status.total) })}
           </span>
         </p>
       )}

@@ -1,6 +1,7 @@
 // A screenshot of the notes (lib/shots.ts) over the whole window until a
 // click or Esc: from the report (`Zoomable`) or the notes' editor.
 import { useEffect, useState } from 'react';
+import { t } from '../lib/i18n.js';
 
 /** An image that opens over the whole window when clicked. */
 export function Zoomable({ src, alt, className }: { src: string; alt: string; className: string }) {
@@ -10,7 +11,7 @@ export function Zoomable({ src, alt, className }: { src: string; alt: string; cl
       <img
         src={src}
         alt={alt}
-        title="Click to enlarge"
+        title={t('Click to enlarge')}
         onClick={() => setOpen(true)}
         className={`cursor-zoom-in ${className}`}
       />

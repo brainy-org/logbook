@@ -12,6 +12,7 @@ import { ArrowDown, ArrowUp, AudioLines, Check, Pencil, Search, Trash2, X } from
 import { ask } from '@tauri-apps/plugin-dialog';
 import { android } from '../lib/platform.js';
 import { api, type MeetingSummary, type Voice } from '../lib/api.js';
+import { locale, t } from '../lib/i18n.js';
 import {
   compactFieldClass,
   fieldClass,
@@ -26,7 +27,10 @@ type Sort = 'heard' | 'name';
 /** Lower case without accents: "Élodie" is found typing "elo". */
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+/** Made on first use: the interface's language is set after this module loads. */
+let collator: Intl.Collator | null = null;
+const collate = () =>
+  (collator ??= new Intl.Collator(locale(), { sensitivity: 'base', numeric: true }));
 
 /** "42 s", "2 min 11 s". */
 function voiceLength(seconds: number): string {
@@ -41,7 +45,7 @@ function meetingDate(id: string): string | null {
   if (!m) return null;
   const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const thisYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(locale(), {
     day: 'numeric',
     month: 'short',
     year: thisYear ? undefined : 'numeric',
@@ -74,7 +78,7 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
   const search = useRef<HTMLInputElement>(null);
   // The list follows the typing without holding it up, with hundreds of rows.
   const wanted = fold(useDeferredValue(query).trim());
-  const here = android ? 'this phone' : 'this computer';
+  const here = android ? t('this phone') : t('this computer');
 
   const load = () =>
     api.listVoices().then(
@@ -105,14 +109,20 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
   const sorted = useMemo(() => {
     const all = (voices ?? []).map((v) => ({ voice: v, key: fold(v.name) }));
     const byName = (a: (typeof all)[number], b: (typeof all)[number]) =>
-      collator.compare(a.voice.name, b.voice.name);
+      collate().compare(a.voice.name, b.voice.name);
     all.sort((a, b) =>
       sort === 'name' ? byName(a, b) : b.voice.heard.localeCompare(a.voice.heard) || byName(a, b),
     );
     return reversed ? all.reverse() : all;
   }, [voices, sort, reversed]);
   const order =
-    sort === 'name' ? (reversed ? 'Z to A' : 'A to Z') : reversed ? 'Oldest first' : 'Newest first';
+    sort === 'name'
+      ? reversed
+        ? t('Z to A')
+        : t('A to Z')
+      : reversed
+        ? t('Oldest first')
+        : t('Newest first');
   const weak = useMemo(() => sorted.filter((v) => v.voice.weak).length, [sorted]);
   const shown = useMemo(
     () =>
@@ -125,8 +135,11 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
   const forget = async (name: string) => {
     if (
       !(await ask(
-        `${name} will no longer be recognized in the next meetings. The meetings already written keep the name.`,
-        { title: `Forget ${name}'s voice?`, kind: 'warning' },
+        t(
+          '{name} will no longer be recognized in the next meetings. The meetings already written keep the name.',
+          { name },
+        ),
+        { title: t("Forget {name}'s voice?", { name }), kind: 'warning' },
       ))
     )
       return;
@@ -147,17 +160,24 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl px-10 pb-24 max-sm:px-4 max-sm:pt-4">
           <div className="flex items-baseline justify-between gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">Voices</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{t('Voices')}</h1>
             {total > 0 && (
               <span className="text-sm text-neutral-500 tabular-nums">
-                {filtering ? `${shown.length} of ${total}` : total}{' '}
-                {total === 1 ? 'person' : 'people'}
+                {filtering
+                  ? total === 1
+                    ? t('{shown} of {total} person', { shown: shown.length, total })
+                    : t('{shown} of {total} people', { shown: shown.length, total })
+                  : total === 1
+                    ? t('{total} person', { total })
+                    : t('{total} people', { total })}
               </span>
             )}
           </div>
           <p className={`mt-2 text-sm ${mutedTextClass}`}>
-            The people your meetings&apos; speakers are named from, kept on {here} only. Ask before
-            you name someone: a voiceprint is personal data.
+            {t(
+              "The people your meetings' speakers are named from, kept on {here} only. Ask before you name someone: a voiceprint is personal data.",
+              { here },
+            )}
           </p>
 
           {error && (
@@ -185,15 +205,15 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                         setQuery('');
                       }
                     }}
-                    placeholder="Find a person"
-                    aria-label="Find a person"
+                    placeholder={t('Find a person')}
+                    aria-label={t('Find a person')}
                     className={`${fieldClass} w-full pr-8 pl-8 [&::-webkit-search-cancel-button]:hidden`}
                   />
                   {query && (
                     <button
                       type="button"
-                      title="Clear"
-                      aria-label="Clear"
+                      title={t('Clear')}
+                      aria-label={t('Clear')}
                       onClick={() => {
                         setQuery('');
                         search.current?.focus();
@@ -205,23 +225,23 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                   )}
                 </div>
                 <Segmented
-                  label="Sort"
+                  label={t('Sort')}
                   value={sort}
                   onChange={(s) => {
                     setSort(s);
                     setReversed(false);
                   }}
                   options={[
-                    { value: 'heard', label: 'Last heard' },
-                    { value: 'name', label: 'Name' },
+                    { value: 'heard', label: t('Last heard') },
+                    { value: 'name', label: t('sort::Name') },
                   ]}
                 />
                 <button
                   type="button"
                   onClick={() => setReversed(!reversed)}
                   // One icon, so the toolbar stays on one line: the order is in its title.
-                  title={`${order}: click to reverse`}
-                  aria-label={`${order}: reverse the order`}
+                  title={t('{order}: click to reverse', { order })}
+                  aria-label={t('{order}: reverse the order', { order })}
                   className="flex size-8 shrink-0 items-center justify-center rounded-md border border-neutral-300 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   {reversed ? <ArrowUp className="size-4" /> : <ArrowDown className="size-4" />}
@@ -231,14 +251,16 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                     type="button"
                     aria-pressed={weakOnly}
                     onClick={() => setWeakOnly(!weakOnly)}
-                    title="People with less than 30 s of voice from any one meeting"
+                    title={t('People with less than 30 s of voice from any one meeting')}
                     className={`h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap ${
                       weakOnly
                         ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-300'
                         : 'border-neutral-300 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800'
                     }`}
                   >
-                    {weak} need more voice
+                    {weak === 1
+                      ? t('{count} needs more voice', { count: weak })
+                      : t('{count} need more voice', { count: weak })}
                   </button>
                 )}
               </div>
@@ -247,8 +269,12 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                 <div className="py-12 text-center text-sm text-neutral-500">
                   <p>
                     {wanted
-                      ? `No one known as “${query.trim()}”${weakOnly ? ' among those who need more voice' : ''}.`
-                      : 'No one needs more voice.'}
+                      ? weakOnly
+                        ? t('No one known as “{query}” among those who need more voice.', {
+                            query: query.trim(),
+                          })
+                        : t('No one known as “{query}”.', { query: query.trim() })
+                      : t('No one needs more voice.')}
                   </p>
                   <button
                     type="button"
@@ -258,7 +284,7 @@ export function VoicesPage({ meetings, onOpenMeeting }: Props) {
                     }}
                     className="mt-2 font-medium text-accent hover:underline"
                   >
-                    Show everyone
+                    {t('Show everyone')}
                   </button>
                 </div>
               ) : (
@@ -350,19 +376,21 @@ function Row({
               <span className="truncate font-medium">{match}</span>
               {v.weak && (
                 <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                  Needs more voice
+                  {t('Needs more voice')}
                 </span>
               )}
             </p>
             <p className="mt-0.5 text-xs text-neutral-500">
-              {voiceLength(v.seconds)} of voice · {v.meetings} meeting{v.meetings === 1 ? '' : 's'}
+              {t('{length} of voice', { length: voiceLength(v.seconds) })} ·{' '}
+              {v.meetings === 1 ? t('1 meeting') : t('{count} meetings', { count: v.meetings })}
               {date && (
                 <>
-                  {' · last heard '}
-                  {date}
+                  {' · '}
+                  {t('last heard {date}', { date })}
                   {lastTitle !== undefined && (
                     <>
-                      {' in '}
+                      {' '}
+                      {t('in')}{' '}
                       <button
                         type="button"
                         onClick={() => onOpenMeeting(v.heard)}
@@ -377,8 +405,9 @@ function Row({
             </p>
             {v.weak && (
               <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
-                Under 30 s from any one meeting, so not always recognized: name them in another
-                meeting to improve.
+                {t(
+                  'Under 30 s from any one meeting, so not always recognized: name them in another meeting to improve.',
+                )}
               </p>
             )}
           </>
@@ -389,8 +418,8 @@ function Row({
         <div className="flex shrink-0 items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 touch:opacity-100">
           <button
             type="button"
-            title={`Rename ${v.name}`}
-            aria-label={`Rename ${v.name}`}
+            title={t('Rename {name}', { name: v.name })}
+            aria-label={t('Rename {name}', { name: v.name })}
             onClick={() => onEdit(true)}
             className={iconButtonClass}
           >
@@ -398,8 +427,8 @@ function Row({
           </button>
           <button
             type="button"
-            title={`Forget ${v.name}'s voice`}
-            aria-label={`Forget ${v.name}'s voice`}
+            title={t("Forget {name}'s voice", { name: v.name })}
+            aria-label={t("Forget {name}'s voice", { name: v.name })}
             onClick={onForget}
             className={quietDangerIconButtonClass}
           >
@@ -428,7 +457,9 @@ function Rename({
   const [error, setError] = useState<string | null>(null);
   const next = value.trim();
   const other = next ? taken(next) : undefined;
-  const problem = other ? `${other} is someone else: forget one of them first.` : error;
+  const problem = other
+    ? t('{other} is someone else: forget one of them first.', { other })
+    : error;
 
   const save = async () => {
     if (!next || other || saving) return;
@@ -467,13 +498,13 @@ function Rename({
               onCancel();
             }
           }}
-          aria-label={`New name for ${name}`}
+          aria-label={t('New name for {name}', { name })}
           className={`${compactFieldClass} min-w-0 flex-1`}
         />
         <button
           type="submit"
-          title="Save"
-          aria-label="Save"
+          title={t('Save')}
+          aria-label={t('Save')}
           disabled={!next || !!other || saving}
           className={`${iconButtonClass} !text-accent`}
         >
@@ -481,8 +512,8 @@ function Rename({
         </button>
         <button
           type="button"
-          title="Cancel"
-          aria-label="Cancel"
+          title={t('Cancel')}
+          aria-label={t('Cancel')}
           onClick={onCancel}
           className={iconButtonClass}
         >
@@ -490,7 +521,8 @@ function Rename({
         </button>
       </div>
       <p className={`mt-1 text-xs ${problem ? 'text-red-600' : 'text-neutral-500'}`}>
-        {problem ?? 'The next meetings use the new name; those already written keep the old one.'}
+        {problem ??
+          t('The next meetings use the new name; those already written keep the old one.')}
       </p>
     </form>
   );
@@ -502,13 +534,15 @@ function Empty({ here }: { here: string }) {
       <span className="flex size-10 items-center justify-center rounded-full bg-accent/10 text-accent">
         <AudioLines className="size-5" />
       </span>
-      <p className="mt-4 text-sm font-medium">No voices yet</p>
+      <p className="mt-4 text-sm font-medium">{t('No voices yet')}</p>
       <p className={`mt-1 max-w-sm text-sm ${mutedTextClass}`}>
-        Open a meeting and click a speaker (&ldquo;Speaker 2&rdquo;) to give them a name. Their
-        voice is kept on {here}, and the next meetings name them by themselves.
+        {t(
+          'Open a meeting and click a speaker (“Speaker 2”) to give them a name. Their voice is kept on {here}, and the next meetings name them by themselves.',
+          { here },
+        )}
       </p>
       <p className="mt-3 max-w-sm text-xs text-neutral-500">
-        About 30 s of their voice, heard alone, makes them recognized every time.
+        {t('About 30 s of their voice, heard alone, makes them recognized every time.')}
       </p>
     </div>
   );

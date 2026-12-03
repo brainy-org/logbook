@@ -2,23 +2,24 @@
 // and in the recorder's pill: each step's label and how far it is, and what
 // stopped it (src-tauri finisher.rs, client meeting.rs `Step`).
 import type { Finishing, Step } from './api.js';
+import { t } from './i18n.js';
 import { android } from './platform.js';
 
 /** The step's label; `local`: the pass runs on this computer. */
 export function stepLabel(step: Step, local: boolean): string {
   switch (step.stage) {
     case 'sending':
-      return 'Sending the recording';
+      return t('Sending the recording');
     case 'queued':
-      return 'Waiting its turn on the server';
+      return t('Waiting its turn on the server');
     case 'reading':
-      return 'Preparing the transcript';
+      return t('Preparing the transcript');
     case 'transcribing':
-      return local ? 'Transcribing on this computer' : 'Transcribing on the server';
+      return local ? t('Transcribing on this computer') : t('Transcribing on the server');
     case 'publishing':
-      return 'Writing the page in brainy';
+      return t('Writing the page in brainy');
     case 'report':
-      return 'Writing the report';
+      return t('Writing the report');
   }
 }
 
@@ -39,7 +40,10 @@ export function stepAmount(step: Step): string | null {
   const done = stepDone(step);
   if (done === null || !('audioS' in step)) return null;
   const total = Math.max(1, Math.round(step.audioS / 60));
-  return `${Math.min(total, Math.floor((done * step.audioS) / 60))} of ${total} min`;
+  return t('{done} of {total} min', {
+    done: Math.min(total, Math.floor((done * step.audioS) / 60)),
+    total,
+  });
 }
 
 export function percent(done: number): string {
@@ -49,7 +53,7 @@ export function percent(done: number): string {
 /** "3 min", "1 h 5 min": a duration in milliseconds, rounded down. */
 export function minutes(ms: number): string {
   const m = Math.floor(ms / 60_000);
-  if (m < 1) return 'less than a minute';
+  if (m < 1) return t('less than a minute');
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
@@ -69,29 +73,35 @@ export function problemText(
   switch (problem.kind) {
     case 'unreachable':
       return brainy
-        ? { text: `Can't reach brainy. The transcript is kept on ${device}.` }
-        : { text: `Can't reach the server at ${server}.` };
+        ? { text: t("Can't reach brainy. The transcript is kept on {device}.", { device }) }
+        : { text: t("Can't reach the server at {server}.", { server }) };
     case 'busy':
       return brainy
-        ? { text: `brainy is busy or restarting. The transcript is kept on ${device}.` }
-        : { text: 'The server is busy or restarting.' };
+        ? {
+            text: t('brainy is busy or restarting. The transcript is kept on {device}.', {
+              device,
+            }),
+          }
+        : { text: t('The server is busy or restarting.') };
     case 'token':
       return brainy
         ? {
-            text: 'brainy refused your sign-in.',
+            text: t('brainy refused your sign-in.'),
             hint: android
-              ? 'Paste a new brainy token in Settings.'
-              : 'Sign in to brainy again in Settings.',
+              ? t('Paste a new brainy token in Settings.')
+              : t('Sign in to brainy again in Settings.'),
           }
         : {
-            text: `The server refused ${device}'s token.`,
-            hint: "Make a new token on the server's admin page and paste it in Settings.",
+            text: t("The server refused {device}'s token.", { device }),
+            hint: t("Make a new token on the server's admin page and paste it in Settings."),
           };
     case 'refused':
       return brainy
-        ? { text: `brainy refused the page. The transcript is kept on ${device}.` }
-        : { text: 'The server refused the recording.' };
+        ? { text: t('brainy refused the page. The transcript is kept on {device}.', { device }) }
+        : { text: t('The server refused the recording.') };
     case 'failed':
-      return { text: brainy ? 'Writing to brainy failed.' : 'Finishing this meeting failed.' };
+      return {
+        text: brainy ? t('Writing to brainy failed.') : t('Finishing this meeting failed.'),
+      };
   }
 }

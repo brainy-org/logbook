@@ -23,6 +23,7 @@ import {
   type Step,
 } from '../lib/api.js';
 import { percent, stepDone, stepLabel } from '../lib/finishing.js';
+import { locale, t } from '../lib/i18n.js';
 import { android } from '../lib/platform.js';
 import { AREA, AREA_KEYS, SCREEN_KEYS } from '../lib/shots.js';
 import { NotesEditor, type NotesHandle } from './NotesEditor.js';
@@ -79,8 +80,8 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
   }, []);
 
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(t);
+    const tick = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(tick);
   }, []);
   const send = () => {
     window.clearTimeout(timer.current);
@@ -120,7 +121,7 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
   const insert = (shot: Shot) => {
     editor.current?.insertShot(shot);
     setShotError(null);
-    setNotice('Screenshot added');
+    setNotice(t('Screenshot added'));
     window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(null), 3000);
   };
@@ -164,30 +165,35 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
             <button
               type="button"
               disabled={shooting}
-              title={`The screen under the pointer, into the notes — ${SCREEN_KEYS}, from any app`}
+              title={t('The screen under the pointer, into the notes — {keys}, from any app', {
+                keys: SCREEN_KEYS,
+              })}
               onClick={() => void screenshot('screen')}
               className={shotButtonClass}
             >
               <Camera className="size-4" />
-              Screen
+              {t('Screen')}
             </button>
           )}
           {!android && AREA && recording && (
             <button
               type="button"
               disabled={shooting}
-              title={`An area of the screen, into the notes — ${AREA_KEYS}, from any app; Esc to give up`}
+              title={t(
+                'An area of the screen, into the notes — {keys}, from any app; Esc to give up',
+                { keys: AREA_KEYS },
+              )}
               onClick={() => void screenshot('area')}
               className={shotButtonClass}
             >
               <Scan className="size-4" />
-              Area
+              {t('Area')}
             </button>
           )}
           <button
             type="button"
-            title={showTranscript ? 'Hide the transcript' : 'Show the transcript'}
-            aria-label={showTranscript ? 'Hide the transcript' : 'Show the transcript'}
+            title={showTranscript ? t('Hide the transcript') : t('Show the transcript')}
+            aria-label={showTranscript ? t('Hide the transcript') : t('Show the transcript')}
             onClick={() => setShowTranscript((v) => !v)}
             className={iconButtonClass}
           >
@@ -207,23 +213,25 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
               if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
             }}
             disabled={state.phase === 'finishing'}
-            placeholder="Untitled meeting"
-            aria-label="Title"
+            placeholder={t('Untitled meeting')}
+            aria-label={t('Title')}
             title={
               state.call && !typed && !title
-                ? "The call's name, from its window: unless you change it, the report makes the meeting's title of it"
-                : "The meeting's title: the page in brainy takes it"
+                ? t(
+                    "The call's name, from its window: unless you change it, the report makes the meeting's title of it",
+                  )
+                : t("The meeting's title: the page in brainy takes it")
             }
             className="w-full bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-neutral-400 disabled:opacity-100"
           />
           <p className={`mt-1 mb-6 text-sm ${mutedTextClass}`}>
             {state.started
-              ? new Date(state.started).toLocaleString(undefined, {
+              ? new Date(state.started).toLocaleString(locale(), {
                   weekday: 'long',
                   hour: '2-digit',
                   minute: '2-digit',
                 })
-              : 'Getting ready…'}
+              : t('Getting ready…')}
           </p>
           {shotError && <p className="mb-3 text-sm text-red-600">{shotError}</p>}
           {notes !== null && (
@@ -234,7 +242,9 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
               onChange={edit}
               autoFocus={!android}
               editable={state.phase !== 'finishing'}
-              placeholder="Write what matters, one line per point. The report fills in each one from what was said."
+              placeholder={t(
+                'Write what matters, one line per point. The report fills in each one from what was said.',
+              )}
               hints={!android}
             />
           )}
@@ -302,14 +312,14 @@ function Pill({
         {phase === 'recording' ? (
           <>
             {channels.map((c, i) => (
-              <Meter key={c} label={c === 'mic' ? 'You' : 'Call'} level={levels[i] ?? 0} />
+              <Meter key={c} label={c === 'mic' ? t('You') : t('Call')} level={levels[i] ?? 0} />
             ))}
             <span className="font-mono text-sm tabular-nums">{clock(elapsed)}</span>
             {notice && <span className="text-sm text-accent">{notice}</span>}
           </>
         ) : (
           <span className="max-w-md truncate text-sm text-neutral-600 dark:text-neutral-300">
-            {phase === 'preparing' ? 'Getting ready' : 'Finishing'}
+            {phase === 'preparing' ? t('Getting ready') : t('Finishing')}
             {phase === 'finishing' && step
               ? ` · ${stepLabel(step, local)}${finishingShare(step)}`
               : lastLog
@@ -324,7 +334,7 @@ function Pill({
             className="flex h-9 items-center gap-2 rounded-full bg-red-700 px-4 text-sm font-medium text-white hover:bg-red-800"
           >
             <Square className="size-3.5 fill-current" />
-            Stop
+            {t('Stop')}
           </button>
         ) : (
           <span className="mr-3 size-4 animate-spin rounded-full border-2 border-neutral-300 border-t-accent" />
@@ -385,7 +395,7 @@ function LiveTranscript({
         data-tauri-drag-region
         className="flex h-11 shrink-0 items-center px-4 text-xs font-medium text-neutral-500"
       >
-        Live transcript
+        {t('Live transcript')}
       </div>
       <div className="flex-1 space-y-3 overflow-y-auto px-4 pb-6 max-sm:pb-24">
         {!ready && phase !== 'finishing' && (
@@ -396,12 +406,14 @@ function LiveTranscript({
         {utterances.length === 0 && (
           <p className="pt-8 text-center text-sm text-neutral-500">
             {phase === 'preparing'
-              ? 'Loading…'
+              ? t('Loading…')
               : phase === 'finishing'
-                ? 'Nothing was heard.'
+                ? t('Nothing was heard.')
                 : ready
-                  ? 'Listening…'
-                  : 'Recording has started: what is said now appears once the transcription is ready.'}
+                  ? t('Listening…')
+                  : t(
+                      'Recording has started: what is said now appears once the transcription is ready.',
+                    )}
           </p>
         )}
         {utterances.map((u) => {
@@ -430,8 +442,9 @@ function LiveTranscript({
       </div>
       <p className="flex items-start gap-1.5 border-t border-neutral-200 px-4 py-2 text-xs text-neutral-500 max-sm:hidden dark:border-neutral-800">
         <Info size={12} className="mt-0.5 shrink-0" aria-hidden />
-        Speakers are numbered as heard live; the final transcript names them once for the whole
-        meeting.
+        {t(
+          'Speakers are numbered as heard live; the final transcript names them once for the whole meeting.',
+        )}
       </p>
     </aside>
   );

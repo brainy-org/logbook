@@ -26,6 +26,7 @@ import {
   secondaryButtonSmClass,
 } from './form-styles.js';
 import { Notice } from './Notice.js';
+import { locale, t } from '../lib/i18n.js';
 
 /**
  * Hosted providers with an OpenAI-compatible API, any other at an address
@@ -237,7 +238,7 @@ export function SettingsPage({
   };
 
   const local = !android && s.transcription === 'local';
-  const here = android ? 'this phone' : 'this computer';
+  const here = android ? t('this phone') : t('this computer');
   const provider = providerOf(s.model);
   const cli = provider.kind !== 'api';
 
@@ -246,15 +247,17 @@ export function SettingsPage({
       <div data-tauri-drag-region className="h-11 shrink-0 max-sm:hidden" />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-10 px-10 pb-24 max-sm:px-4 max-sm:pt-4">
-          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('Settings')}</h1>
           {recording && (
-            <Notice tone="info">A meeting is being recorded: changes apply to the next one.</Notice>
+            <Notice tone="info">
+              {t('A meeting is being recorded: changes apply to the next one.')}
+            </Notice>
           )}
 
-          <Section title="Transcription">
+          <Section title={t('Transcription')}>
             {android ? (
               <p className={`text-sm ${mutedTextClass}`}>
-                This phone records and streams the audio to a server, which transcribes it.
+                {t('This phone records and streams the audio to a server, which transcribes it.')}
               </p>
             ) : (
               <div className="grid grid-cols-2 gap-3">
@@ -262,21 +265,25 @@ export function SettingsPage({
                   selected={local}
                   onClick={() => update((n) => (n.transcription = 'local'))}
                   icon={<Laptop className="size-5" />}
-                  title="On this computer"
-                  text="The audio stays on this computer. The models (about 1 GB) download once; a laptop without a GPU may fall behind."
+                  title={t('On this computer')}
+                  text={t(
+                    'The audio stays on this computer. The models (about 1 GB) download once; a laptop without a GPU may fall behind.',
+                  )}
                 />
                 <Choice
                   selected={!local}
                   onClick={() => update((n) => (n.transcription = 'server'))}
                   icon={<Server className="size-5" />}
-                  title="On a server"
-                  text="The audio is streamed to a server, which transcribes it and keeps it only until the meeting ends. Needs its address and your token."
+                  title={t('On a server')}
+                  text={t(
+                    'The audio is streamed to a server, which transcribes it and keeps it only until the meeting ends. Needs its address and your token.',
+                  )}
                 />
               </div>
             )}
             {!local && (
               <>
-                <Field label="Server address">
+                <Field label={t('Server address')}>
                   <div className="flex gap-2 max-sm:flex-col">
                     <input
                       value={s.serverUrl}
@@ -293,11 +300,25 @@ export function SettingsPage({
                       }
                     />
                   </div>
-                  <CheckResult check={serverCheck} ok="The server answers and takes the token." />
+                  <CheckResult
+                    check={serverCheck}
+                    ok={t('The server answers and takes the token.')}
+                  />
                 </Field>
                 <Field
-                  label="Your token"
-                  help={`Made for you on the server's admin page (${s.serverUrl.replace(/\/+$/, '') || 'http://…'}). Kept on ${here}, readable by this app only.${view.secrets.serverToken ? ' One is set: type a new one to replace it.' : ''}`}
+                  label={t('Your token')}
+                  help={
+                    t(
+                      "Made for you on the server's admin page ({url}). Kept on {here}, readable by this app only.",
+                      {
+                        url: s.serverUrl.replace(/\/+$/, '') || 'http://…',
+                        here,
+                      },
+                    ) +
+                    (view.secrets.serverToken
+                      ? ' ' + t('One is set: type a new one to replace it.')
+                      : '')
+                  }
                 >
                   <input
                     type="password"
@@ -315,8 +336,11 @@ export function SettingsPage({
             )}
           </Section>
 
-          <Section title="Audio">
-            <Field label="Your name" help="What the microphone hears is written under it.">
+          <Section title={t('Audio')}>
+            <Field
+              label={t('Your name')}
+              help={t('What the microphone hears is written under it.')}
+            >
               <input
                 value={s.me}
                 onChange={(e) => update((n) => (n.me = e.target.value))}
@@ -325,7 +349,7 @@ export function SettingsPage({
             </Field>
             {!android && (
               <>
-                <Field label="Microphone">
+                <Field label={t('Microphone')}>
                   <DeviceSelect
                     value={s.audio.micDevice}
                     options={devices.inputs}
@@ -333,8 +357,10 @@ export function SettingsPage({
                   />
                 </Field>
                 <Field
-                  label="Output to record"
-                  help="The call, in a meeting on a call (chosen on the home page). macOS asks once for permission."
+                  label={t('Output to record')}
+                  help={t(
+                    'The call, in a meeting on a call (chosen on the home page). macOS asks once for permission.',
+                  )}
                 >
                   <DeviceSelect
                     value={s.audio.systemDevice}
@@ -345,51 +371,71 @@ export function SettingsPage({
                 <Toggle
                   checked={s.audio.headphones}
                   onChange={(v) => update((n) => (n.audio.headphones = v))}
-                  label="I use headphones"
-                  help="On a call, without them the call's echo is cancelled from the microphone; with them nothing is."
+                  label={t('I use headphones')}
+                  help={t(
+                    "On a call, without them the call's echo is cancelled from the microphone; with them nothing is.",
+                  )}
                 />
               </>
             )}
             <Toggle
               checked={s.audio.micGainAuto}
               onChange={(v) => update((n) => (n.audio.micGainAuto = v))}
-              label={android ? 'Raise faint voices' : 'Raise a quiet microphone'}
+              label={android ? t('Raise faint voices') : t('Raise a quiet microphone')}
               help={
                 android
-                  ? 'As far as it goes, for voices across the room; background noise rises too.'
-                  : 'For a quiet microphone or voices far from it.'
+                  ? t('As far as it goes, for voices across the room; background noise rises too.')
+                  : t('For a quiet microphone or voices far from it.')
               }
             />
           </Section>
 
           {(macos || windows) && (
-            <Section title="Calls">
+            <Section title={t('Calls')}>
               <Toggle
                 checked={s.calls.notice}
                 onChange={(v) => update((n) => (n.calls.notice = v))}
-                label="Notice when a call starts"
-                help={`When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. A meeting started by hand in the Call mode also stops when the call ends, and is finished as by Stop. The call's name, from its window, makes the meeting's title unless you give one: the report's model takes the meeting's name out of it${macos ? ' (macOS: with the Screen Recording permission, as for screenshots)' : ''}. Calls in a browser are not noticed.${macos ? ' Needs macOS 14.4.' : ''}`}
+                label={t('Notice when a call starts')}
+                help={[
+                  t(
+                    'When Teams, Zoom, Webex, Slack, Discord or WhatsApp opens the microphone, a notification offers to record the call, until it ends. A meeting started by hand in the Call mode also stops when the call ends, and is finished as by Stop.',
+                  ),
+                  macos
+                    ? t(
+                        "The call's name, from its window, makes the meeting's title unless you give one: the report's model takes the meeting's name out of it (macOS: with the Screen Recording permission, as for screenshots).",
+                      )
+                    : t(
+                        "The call's name, from its window, makes the meeting's title unless you give one: the report's model takes the meeting's name out of it.",
+                      ),
+                  t('Calls in a browser are not noticed.'),
+                  macos ? t('Needs macOS 14.4.') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               />
               {s.calls.notice && (
                 <Toggle
                   checked={s.calls.record}
                   onChange={(v) => update((n) => (n.calls.record = v))}
-                  label="Record it at once"
-                  help="Without asking: the notification says it is being recorded. Stop it as any meeting."
+                  label={t('Record it at once')}
+                  help={t(
+                    'Without asking: the notification says it is being recorded. Stop it as any meeting.',
+                  )}
                 />
               )}
             </Section>
           )}
 
           {android && (
-            <Section title="Background recording">
+            <Section title={t('Background recording')}>
               <p className={`text-sm ${mutedTextClass}`}>
-                While recording, a notification stays on and the phone keeps the app awake with the
-                screen off. Android's battery optimization can still stop it: exempt the app.
+                {t(
+                  "While recording, a notification stays on and the phone keeps the app awake with the screen off. Android's battery optimization can still stop it: exempt the app.",
+                )}
               </p>
               {unrestricted ? (
                 <p className="flex items-center gap-1 text-sm text-accent">
-                  <Check className="size-4" /> Battery optimization leaves the app alone.
+                  <Check className="size-4" /> {t('Battery optimization leaves the app alone.')}
                 </p>
               ) : (
                 <button
@@ -397,7 +443,7 @@ export function SettingsPage({
                   onClick={() => void api.askBackground()}
                   className={secondaryButtonSmClass}
                 >
-                  Allow in background
+                  {t('Allow in background')}
                 </button>
               )}
             </Section>
@@ -407,14 +453,18 @@ export function SettingsPage({
             <Toggle
               checked={s.brainy.enabled}
               onChange={(v) => update((n) => (n.brainy.enabled = v))}
-              label="Write each meeting as a page in brainy"
-              help="The page is created when the meeting ends, with the report (or the notes without one). The transcript stays on this computer."
+              label={t('Write each meeting as a page in brainy')}
+              help={t(
+                'The page is created when the meeting ends, with the report (or the notes without one). The transcript stays on this computer.',
+              )}
             />
             {s.brainy.enabled && (
               <>
                 <Field
-                  label="brainy's address"
-                  help="The address you open brainy at, not its MCP one: https://brainy.example.com, not …/mcp."
+                  label={t("brainy's address")}
+                  help={t(
+                    'The address you open brainy at, not its MCP one: https://brainy.example.com, not …/mcp.',
+                  )}
                 >
                   <input
                     value={s.brainy.url}
@@ -425,8 +475,16 @@ export function SettingsPage({
                 </Field>
                 {android ? (
                   <Field
-                    label="Personal token"
-                    help={`brainy: Settings → Connections, with write access. Kept on ${here}, readable by this app only.${view.secrets.brainyToken ? ' One is set: type a new one to replace it.' : ''}`}
+                    label={t('Personal token')}
+                    help={
+                      t(
+                        'brainy: Settings → Connections, with write access. Kept on {here}, readable by this app only.',
+                        { here },
+                      ) +
+                      (view.secrets.brainyToken
+                        ? ' ' + t('One is set: type a new one to replace it.')
+                        : '')
+                    }
                   >
                     <input
                       type="password"
@@ -441,40 +499,45 @@ export function SettingsPage({
                   </Field>
                 ) : (
                   <Field
-                    label="Account"
+                    label={t('Account')}
                     help={
                       view.secrets.brainySignedIn
-                        ? `Pages are written as you. The sign-in is kept on ${here}, readable by you only; brainy lists it in Settings → Connections.`
+                        ? t(
+                            'Pages are written as you. The sign-in is kept on {here}, readable by you only; brainy lists it in Settings → Connections.',
+                            { here },
+                          )
                         : view.secrets.brainyToken
-                          ? 'A personal token is set. Signing in replaces it.'
-                          : 'Opens brainy in your browser: sign in there and allow logbook to write pages.'
+                          ? t('A personal token is set. Signing in replaces it.')
+                          : t(
+                              'Opens brainy in your browser: sign in there and allow logbook to write pages.',
+                            )
                     }
                   >
                     {view.secrets.brainySignedIn ? (
                       <div className="flex items-center gap-3">
                         <span className="flex items-center gap-1.5 text-sm">
                           <Check className="size-4 text-green-600 dark:text-green-400" />
-                          Signed in to brainy
+                          {t('Signed in to brainy')}
                         </span>
                         <button
                           type="button"
                           className={secondaryButtonSmClass}
                           onClick={() => void signOut()}
                         >
-                          Sign out
+                          {t('Sign out')}
                         </button>
                       </div>
                     ) : signingIn ? (
                       <div className="flex items-center gap-3">
                         <span className={`text-sm ${mutedTextClass}`}>
-                          Finish signing in in your browser…
+                          {t('Finish signing in in your browser…')}
                         </span>
                         <button
                           type="button"
                           className={secondaryButtonSmClass}
                           onClick={() => void api.brainySignInCancel()}
                         >
-                          Cancel
+                          {t('Cancel')}
                         </button>
                       </div>
                     ) : (
@@ -484,7 +547,7 @@ export function SettingsPage({
                         disabled={!s.brainy.url.trim()}
                         onClick={() => void signIn()}
                       >
-                        Sign in with brainy
+                        {t('Sign in with brainy')}
                       </button>
                     )}
                     {signInError && (
@@ -493,13 +556,15 @@ export function SettingsPage({
                   </Field>
                 )}
                 <Field
-                  label="Under the page"
-                  help='Its address, or its path of titles ("Engineering/Meetings"); empty for the top of your workspace.'
+                  label={t('Under the page')}
+                  help={t(
+                    'Its address, or its path of titles ("Engineering/Meetings"); empty for the top of your workspace.',
+                  )}
                 >
                   <input
                     value={s.brainy.parent}
                     onChange={(e) => update((n) => (n.brainy.parent = e.target.value))}
-                    placeholder="Meetings"
+                    placeholder={t('Meetings')}
                     className={`${fieldClass} w-full`}
                   />
                 </Field>
@@ -508,37 +573,47 @@ export function SettingsPage({
                     check={brainyCheck}
                     onClick={() =>
                       void run(setBrainyCheck, async () => {
-                        if (!(await save())) throw new Error('the settings could not be saved');
+                        if (!(await save())) throw new Error(t('the settings could not be saved'));
                         await api.checkBrainy();
                       })
                     }
-                    label="Save and check"
+                    label={t('Save and check')}
                   />
-                  <CheckResult check={brainyCheck} ok="brainy answers, and the page is there." />
+                  <CheckResult
+                    check={brainyCheck}
+                    ok={t('brainy answers, and the page is there.')}
+                  />
                 </div>
               </>
             )}
           </Section>
 
-          <Section title="Language model">
+          <Section title={t('Language model')}>
             <p className={`text-sm ${mutedTextClass}`}>
-              It reads the meeting's text to write the report (summary, your notes completed,
-              decisions, action items).{' '}
+              {t(
+                "It reads the meeting's text to write the report (summary, your notes completed, decisions, action items).",
+              )}{' '}
               {local
-                ? 'Without a server, the model below is used.'
+                ? t('Without a server, the model below is used.')
                 : s.brainy.enabled
-                  ? "On a server, the server's model writes the report (its --llm-provider, --llm-url); the model below answers Ask."
-                  : "On a server, the server's model is used (its --llm-provider, --llm-url): nothing below."}
-              {local && s.brainy.enabled && ' It also answers Ask, from the reports in brainy.'}
+                  ? t(
+                      "On a server, the server's model writes the report (its --llm-provider, --llm-url); the model below answers Ask.",
+                    )
+                  : t(
+                      "On a server, the server's model is used (its --llm-provider, --llm-url): nothing below.",
+                    )}
+              {local &&
+                s.brainy.enabled &&
+                ' ' + t('It also answers Ask, from the reports in brainy.')}
             </p>
             <Toggle
               checked={s.model.report}
               onChange={(v) => update((n) => (n.model.report = v))}
-              label="Write the report"
+              label={t('Write the report')}
             />
             {(local || s.brainy.enabled) && (
               <>
-                <Field label="Provider">
+                <Field label={t('Provider')}>
                   <select
                     value={provider.id}
                     onChange={(e) => {
@@ -555,13 +630,13 @@ export function SettingsPage({
                   >
                     {PROVIDERS.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.label}
+                        {p.id === 'other' ? t('Other (OpenAI-compatible)') : p.label}
                       </option>
                     ))}
                   </select>
                 </Field>
                 {provider.id === 'other' && (
-                  <Field label="API address" help="OpenAI-compatible, up to /v1.">
+                  <Field label={t('API address')} help={t('OpenAI-compatible, up to /v1.')}>
                     <input
                       value={s.model.url}
                       onChange={(e) => {
@@ -574,13 +649,18 @@ export function SettingsPage({
                   </Field>
                 )}
                 <Field
-                  label="Model"
+                  label={t('Model')}
                   help={
                     cli
-                      ? `Run on this computer with the account ${provider.label.split(' (')[0]} is signed in with. Empty: its default model.`
+                      ? t(
+                          'Run on this computer with the account {cli} is signed in with. Empty: its default model.',
+                          { cli: provider.label.split(' (')[0] ?? provider.label },
+                        )
                       : listed.state === 'listed'
                         ? undefined
-                        : "Its name, or the list of those the provider offers (with the provider's key)."
+                        : t(
+                            "Its name, or the list of those the provider offers (with the provider's key).",
+                          )
                   }
                 >
                   <div className="flex gap-2">
@@ -588,14 +668,14 @@ export function SettingsPage({
                       <ModelSelect
                         value={s.model.name}
                         names={listed.names}
-                        empty={cli ? 'Its default model' : undefined}
+                        empty={cli ? t('Its default model') : undefined}
                         onChange={(v) => update((n) => (n.model.name = v))}
                       />
                     ) : (
                       <input
                         value={s.model.name}
                         onChange={(e) => update((n) => (n.model.name = e.target.value))}
-                        placeholder={cli ? 'Its default model' : undefined}
+                        placeholder={cli ? t('Its default model') : undefined}
                         className={`${fieldClass} flex-1`}
                       />
                     )}
@@ -607,13 +687,13 @@ export function SettingsPage({
                     >
                       {listed.state === 'listing'
                         ? cli
-                          ? 'Checking…'
-                          : 'Listing…'
+                          ? t('Checking…')
+                          : t('Listing…')
                         : cli
-                          ? 'Check sign-in'
+                          ? t('Check sign-in')
                           : listed.state === 'listed'
-                            ? 'List again'
-                            : 'List models'}
+                            ? t('List again')
+                            : t('List models')}
                     </button>
                   </div>
                   {listed.state === 'failed' && (
@@ -621,14 +701,21 @@ export function SettingsPage({
                   )}
                   {cli && listed.state === 'listed' && (
                     <span className="block text-xs text-accent">
-                      {provider.label.split(' (')[0]} is signed in on this computer.
+                      {t('{cli} is signed in on this computer.', {
+                        cli: provider.label.split(' (')[0] ?? provider.label,
+                      })}
                     </span>
                   )}
                 </Field>
                 {!cli && (
                   <Field
-                    label="API key"
-                    help={`The provider's, kept on this computer, readable by you only.${view.secrets.modelKey ? ' One is set: type a new one to replace it.' : ''}`}
+                    label={t('API key')}
+                    help={
+                      t("The provider's, kept on this computer, readable by you only.") +
+                      (view.secrets.modelKey
+                        ? ' ' + t('One is set: type a new one to replace it.')
+                        : '')
+                    }
                   >
                     <input
                       type="password"
@@ -644,25 +731,30 @@ export function SettingsPage({
                 )}
                 {provider.reader && (
                   <p className={`text-xs ${mutedTextClass}`}>
-                    The text of every meeting it reports on goes to {provider.reader}, under the
-                    terms of your account with them (your company's agreement, on a business plan).
+                    {t(
+                      "The text of every meeting it reports on goes to {reader}, under the terms of your account with them (your company's agreement, on a business plan).",
+                      { reader: provider.reader },
+                    )}
                   </p>
                 )}
               </>
             )}
           </Section>
 
-          <Section title="Meetings on this computer">
+          <Section title={t('Meetings on this computer')}>
             <Field
-              label="Keep transcripts"
-              help={`A meeting's transcript lives only on ${here}: its brainy page holds the report and the screenshots. Past this time a meeting on a brainy page keeps its title, notes, report and link here, and its speakers can no longer be renamed nor its report written again. A meeting on no page keeps everything.`}
+              label={t('Keep transcripts')}
+              help={t(
+                "A meeting's transcript lives only on {here}: its brainy page holds the report and the screenshots. Past this time a meeting on a brainy page keeps its title, notes, report and link here, and its speakers can no longer be renamed nor its report written again. A meeting on no page keeps everything.",
+                { here },
+              )}
             >
               <select
                 value={s.meetings.keepMonths}
                 onChange={(e) => update((n) => (n.meetings.keepMonths = Number(e.target.value)))}
                 className={`${fieldClass} w-full`}
               >
-                {KEEP_MONTHS.map(([months, label]) => (
+                {keepMonths().map(([months, label]) => (
                   <option key={months} value={months}>
                     {label}
                   </option>
@@ -670,15 +762,18 @@ export function SettingsPage({
               </select>
             </Field>
             <Field
-              label="Keep audio"
-              help={`A meeting's audio, compressed, stays on ${here} for this long after it ends, so that each phrase of its transcript can be heard again: to tell who a speaker is before naming them. It holds the voices of everyone in the meeting. Without it, the audio is deleted as soon as the final transcript has read it.`}
+              label={t('Keep audio')}
+              help={t(
+                "A meeting's audio, compressed, stays on {here} for this long after it ends, so that each phrase of its transcript can be heard again: to tell who a speaker is before naming them. It holds the voices of everyone in the meeting. Without it, the audio is deleted as soon as the final transcript has read it.",
+                { here },
+              )}
             >
               <select
                 value={s.meetings.keepAudioDays}
                 onChange={(e) => update((n) => (n.meetings.keepAudioDays = Number(e.target.value)))}
                 className={`${fieldClass} w-full`}
               >
-                {KEEP_AUDIO_DAYS.map(([days, label]) => (
+                {keepAudioDays().map(([days, label]) => (
                   <option key={days} value={days}>
                     {label}
                   </option>
@@ -687,36 +782,43 @@ export function SettingsPage({
             </Field>
           </Section>
 
-          <Section title="Voices known by name">
+          <Section title={t('Voices known by name')}>
             <div className="flex items-center justify-between gap-3">
               <p className={`text-sm ${mutedTextClass}`}>
                 {voices === null
-                  ? 'Kept on ' + here + ' only.'
-                  : `${voices.length === 0 ? 'None yet' : `${voices.length} ${voices.length === 1 ? 'person' : 'people'}`}, kept on ${here} only.`}
+                  ? t('Kept on {here} only.', { here })
+                  : voices.length === 0
+                    ? t('None yet, kept on {here} only.', { here })
+                    : voices.length === 1
+                      ? t('1 person, kept on {here} only.', { here })
+                      : t('{n} people, kept on {here} only.', { n: voices.length, here })}
               </p>
               <button
                 type="button"
                 onClick={onOpenVoices}
                 className={`${secondaryButtonSmClass} flex shrink-0 items-center gap-1`}
               >
-                Manage voices <ChevronRight className="size-3.5" />
+                {t('Manage voices')} <ChevronRight className="size-3.5" />
               </button>
             </div>
             <p className="text-xs text-neutral-500">
-              {android ? 'Data folder' : 'Data folder, shared with the logbook CLI'}: {view.data}
+              {android ? t('Data folder') : t('Data folder, shared with the logbook CLI')}:{' '}
+              {view.data}
             </p>
           </Section>
 
           {!android && (
-            <Section title="Version">
+            <Section title={t('Version')}>
               <div className="flex items-center justify-between gap-3">
                 <p className={`text-sm ${mutedTextClass}`}>
-                  Logbook {version ?? '…'}. New versions are looked for every few hours and offered
-                  at the bottom right.
+                  {t(
+                    'Logbook {version}. New versions are looked for every few hours and offered at the bottom right.',
+                    { version: version ?? '…' },
+                  )}
                 </p>
                 <CheckButton
                   check={updateCheck}
-                  label="Check for updates"
+                  label={t('Check for updates')}
                   onClick={() =>
                     void run(setUpdateCheck, async () => {
                       const found = await api.checkUpdate();
@@ -729,8 +831,11 @@ export function SettingsPage({
                 check={updateCheck}
                 ok={
                   newer
-                    ? `Logbook ${newer} is available: install it from the notice at the bottom right.`
-                    : 'This is the latest version.'
+                    ? t(
+                        'Logbook {version} is available: install it from the notice at the bottom right.',
+                        { version: newer },
+                      )
+                    : t('This is the latest version.')
                 }
               />
             </Section>
@@ -741,33 +846,33 @@ export function SettingsPage({
         {error && <span className="text-sm text-red-600">{error}</span>}
         {saved && (
           <span className="flex items-center gap-1 text-sm text-neutral-500">
-            <Check className="size-4" /> Saved
+            <Check className="size-4" /> {t('Saved')}
           </span>
         )}
         <button type="button" onClick={() => void save()} className={primaryButtonClass}>
-          Save
+          {t('Save')}
         </button>
       </footer>
     </div>
   );
 }
 
-/** The choices of `meetings.keepAudioDays`: 0 keeps none. */
-const KEEP_AUDIO_DAYS: [number, string][] = [
-  [0, "Don't keep"],
-  [3, '3 days'],
-  [7, '1 week'],
-  [14, '2 weeks'],
-  [30, '1 month'],
+/** The choices of `meetings.keepAudioDays`: 0 keeps none. A function: `t` at render. */
+const keepAudioDays = (): [number, string][] => [
+  [0, t("Don't keep")],
+  [3, t('3 days')],
+  [7, t('1 week')],
+  [14, t('2 weeks')],
+  [30, t('1 month')],
 ];
 
 /** The choices of `meetings.keepMonths`: 0 keeps them for ever. */
-const KEEP_MONTHS: [number, string][] = [
-  [3, '3 months'],
-  [6, '6 months'],
-  [12, '1 year'],
-  [24, '2 years'],
-  [0, 'Forever'],
+const keepMonths = (): [number, string][] => [
+  [3, t('3 months')],
+  [6, t('6 months')],
+  [12, t('1 year')],
+  [24, t('2 years')],
+  [0, t('Forever')],
 ];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -870,13 +975,15 @@ function DeviceSelect({
       onChange={(e) => onChange(e.target.value || null)}
       className={`${fieldClass} w-full`}
     >
-      <option value="">The system's default</option>
+      <option value="">{t("The system's default")}</option>
       {options.map((o) => (
         <option key={o} value={o}>
           {o}
         </option>
       ))}
-      {value && !options.includes(value) && <option value={value}>{value} (not connected)</option>}
+      {value && !options.includes(value) && (
+        <option value={value}>{t('{device} (not connected)', { device: value })}</option>
+      )}
     </select>
   );
 }
@@ -902,9 +1009,11 @@ function ModelSelect({
       {empty !== undefined ? (
         <option value="">{empty}</option>
       ) : (
-        !value && <option value="">Choose a model</option>
+        !value && <option value="">{t('Choose a model')}</option>
       )}
-      {value && !names.includes(value) && <option value={value}>{value} (not offered)</option>}
+      {value && !names.includes(value) && (
+        <option value={value}>{t('{model} (not offered)', { model: value })}</option>
+      )}
       {names.map((n) => (
         <option key={n} value={n}>
           {n}
@@ -917,7 +1026,7 @@ function ModelSelect({
 function CheckButton({
   check,
   onClick,
-  label = 'Check',
+  label = t('Check'),
 }: {
   check: Check;
   onClick: () => void;
@@ -930,7 +1039,7 @@ function CheckButton({
       onClick={onClick}
       className={`${secondaryButtonSmClass} !h-8 shrink-0 whitespace-nowrap`}
     >
-      {check.state === 'checking' ? 'Checking…' : label}
+      {check.state === 'checking' ? t('Checking…') : label}
     </button>
   );
 }

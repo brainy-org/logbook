@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::language::Language;
+
 /// How often the system is asked: a few dozen property reads, and the
 /// windows of the call apps.
 #[cfg(any(target_os = "macos", windows))]
@@ -276,11 +278,17 @@ pub fn watch(handle: tauri::AppHandle) {
                         {
                             tracing::info!("the call's recording stops with it");
                             app.recorder.stop(&handle);
-                            notify(
-                                &handle,
-                                &format!("The {name} call has ended"),
-                                "Logbook stopped recording it and is finishing the meeting.",
-                            );
+                            let (title, body) = match crate::language::system() {
+                                Language::Italian => (
+                                    format!("La chiamata {name} è finita"),
+                                    "Logbook ha smesso di registrarla e sta finendo la riunione.",
+                                ),
+                                Language::English => (
+                                    format!("The {name} call has ended"),
+                                    "Logbook stopped recording it and is finishing the meeting.",
+                                ),
+                            };
+                            notify(&handle, &title, body);
                         }
                         let _ = handle.emit("call", None::<Call>);
                     }
@@ -318,11 +326,21 @@ pub fn watch(handle: tauri::AppHandle) {
         if !settings.calls.notice || busy {
             return;
         }
+        let (title, body) = match crate::language::system() {
+            Language::English => started_in_english(name, &call),
+            Language::Italian => started_in_italian(name, &call),
+        };
+        let _ = handle.emit("call", Some(call));
+        notify(handle, &title, &body);
+    }
+
+    /// The notification of a call that started, in English: (title, body).
+    fn started_in_english(name: &str, call: &Call) -> (String, String) {
         let what = match &call.title {
             Some(title) => format!("the {name} call \"{title}\""),
             None => format!("the {name} call"),
         };
-        let (title, body) = if call.recording {
+        if call.recording {
             (
                 format!("Logbook is recording {what}"),
                 "Its transcript, with speakers, is in Logbook's window. \
@@ -339,9 +357,33 @@ pub fn watch(handle: tauri::AppHandle) {
                  It stops on its own when the call ends."
                     .to_string(),
             )
+        }
+    }
+
+    /// The same in Italian: a translation, the interface's (language.rs).
+    fn started_in_italian(name: &str, call: &Call) -> (String, String) {
+        let what = match &call.title {
+            Some(title) => format!("la chiamata {name} \"{title}\""),
+            None => format!("la chiamata {name}"),
         };
-        let _ = handle.emit("call", Some(call));
-        notify(handle, &title, &body);
+        if call.recording {
+            (
+                format!("Logbook sta registrando {what}"),
+                "La trascrizione, con gli interlocutori, è nella finestra di Logbook. \
+             Si ferma da sola quando la chiamata finisce."
+                    .to_string(),
+            )
+        } else {
+            (
+                match &call.title {
+                    Some(title) => format!("Chiamata {name} iniziata: {title}"),
+                    None => format!("Chiamata {name} iniziata"),
+                },
+                "Logbook può trascriverla: premi Registra nella sua finestra. \
+             Si ferma da sola quando la chiamata finisce."
+                    .to_string(),
+            )
+        }
     }
 
     /// The call's name found, or changed, after it started: the pages'

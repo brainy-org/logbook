@@ -12,6 +12,7 @@ import { MessageCircleQuestion, Plus, Settings, Users } from 'lucide-react';
 import { LogicalPosition } from '@tauri-apps/api/dpi';
 import { Menu } from '@tauri-apps/api/menu';
 import { android } from '../lib/platform.js';
+import { locale, t } from '../lib/i18n.js';
 import type { View } from '../App.js';
 import { api, duration, type MeetingSummary, type RecorderState } from '../lib/api.js';
 
@@ -31,9 +32,9 @@ function day(date: Date): string {
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  if (date.toDateString() === today.toDateString()) return t('Today');
+  if (date.toDateString() === yesterday.toDateString()) return t('Yesterday');
+  return date.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 const row =
@@ -49,8 +50,8 @@ async function openMenu(e: MouseEvent, onRename: () => void, onDelete: () => voi
   if (android) return;
   const menu = await Menu.new({
     items: [
-      { id: 'rename', text: 'Rename', action: onRename },
-      { id: 'delete', text: 'Delete', accelerator: 'CmdOrCtrl+Backspace', action: onDelete },
+      { id: 'rename', text: t('Rename'), action: onRename },
+      { id: 'delete', text: t('Delete'), accelerator: 'CmdOrCtrl+Backspace', action: onDelete },
     ],
   });
   await menu.popup(new LogicalPosition(e.clientX, e.clientY));
@@ -86,12 +87,12 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
                 <span className="absolute size-2.5 animate-ping rounded-full bg-red-500/60" />
                 <span className="size-2 rounded-full bg-red-500" />
               </span>
-              {recorder.phase === 'finishing' ? 'Finishing…' : recorder.title || 'Recording'}
+              {recorder.phase === 'finishing' ? t('Finishing…') : recorder.title || t('Recording')}
             </>
           ) : (
             <>
               <Plus className="size-4 text-neutral-500" />
-              New meeting
+              {t('New meeting')}
             </>
           )}
         </button>
@@ -102,17 +103,17 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
             className={`${row} ${view.kind === 'ask' ? active : ''}`}
           >
             <MessageCircleQuestion className="size-4 text-neutral-500" />
-            Ask
+            {t('Ask')}
           </button>
         )}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-2">
         <h2 className="px-2 pb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
-          Meetings
+          {t('Meetings')}
         </h2>
         {groups.length === 0 && (
           <p className="px-2 py-6 text-center text-xs text-neutral-500">
-            Your meetings will be listed here.
+            {t('Your meetings will be listed here.')}
           </p>
         )}
         {groups.map((g) => (
@@ -120,7 +121,7 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
             <h3 className="px-2 pb-1 text-xs font-medium text-neutral-500">{g.day}</h3>
             {g.meetings.map((m) => {
               const selected = view.kind === 'meeting' && view.id === m.id;
-              const time = new Date(m.started).toLocaleTimeString(undefined, {
+              const time = new Date(m.started).toLocaleTimeString(locale(), {
                 hour: '2-digit',
                 minute: '2-digit',
               });
@@ -171,7 +172,9 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
             onClick={() => setShown((n) => n + SHOWN)}
             className="w-full px-2 py-2 text-left text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
           >
-            Show {Math.min(SHOWN, meetings.length - shown)} earlier meetings
+            {t('Show {count} earlier meetings', {
+              count: Math.min(SHOWN, meetings.length - shown),
+            })}
           </button>
         )}
       </nav>
@@ -182,7 +185,7 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
           className={`${row} ${view.kind === 'voices' ? active : ''}`}
         >
           <Users className="size-4 text-neutral-500" />
-          Voices
+          {t('Voices')}
         </button>
         <button
           type="button"
@@ -190,7 +193,7 @@ export function Sidebar({ view, recorder, meetings, brainy, onView, onDelete, on
           className={`${row} ${view.kind === 'settings' ? active : ''}`}
         >
           <Settings className="size-4 text-neutral-500" />
-          Settings
+          {t('Settings')}
         </button>
       </div>
     </aside>
@@ -242,7 +245,7 @@ function RenameRow({
           if (e.key === 'Escape') onDone(false);
         }}
         placeholder={`Meeting ${meeting.started.slice(0, 16).replace('T', ' ')}`}
-        aria-label="Title"
+        aria-label={t('Title')}
         className="w-full rounded bg-white px-1 outline-none ring-1 ring-neutral-300 dark:bg-neutral-900 dark:ring-neutral-700"
       />
       {error && <span className="text-xs text-red-600">{error}</span>}
