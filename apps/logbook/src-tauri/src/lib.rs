@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use logbook_client::local;
 use logbook_client::meeting::{self, Backend, Renamed};
 use logbook_client::pending::Pending;
-use logbook_client::{ask, audio, clips, history, remote, voices};
+use logbook_client::{ask, audio, clips, history, remote, transcript, voices};
 use logbook_engine::{answer, llm};
 use serde::Serialize;
 #[cfg(not(target_os = "android"))]
@@ -580,6 +580,9 @@ struct Speaker {
 #[serde(rename_all = "camelCase")]
 struct Turn {
     label: String,
+    /// Its phrases have no speaker's voice ("Unknown speaker", or given one
+    /// here): named phrase by phrase (`assign_phrases`), not as a speaker.
+    by_hand: bool,
     start: f64,
     phrases: Vec<Phrase>,
 }
@@ -593,6 +596,8 @@ struct Phrase {
     text: String,
     /// Where it was heard: the audio to play (`phrase_audio`).
     channel: String,
+    /// Its index among the meeting's segments (`assign_phrases`).
+    index: usize,
 }
 
 /// The times go out on the displayed clock, as the page
@@ -600,42 +605,51 @@ struct Phrase {
 fn view(kept: history::Kept, audio: bool) -> MeetingView {
     let mut turns: Vec<Turn> = Vec::new();
     let shown = |t: f64| kept.writer.shown(t);
-    for u in &kept.utterances {
+    for (index, u) in kept.utterances.iter().enumerate() {
         let label = kept
             .writer
-            .label(&u.channel, u.speaker)
-            .unwrap_or("Unknown speaker")
+            .label_of(u)
+            .unwrap_or(transcript::UNKNOWN)
             .to_string();
+        let by_hand = kept.writer.by_hand(u);
         let phrase = Phrase {
             start: shown(u.start),
             end: shown(u.end),
             text: u.text.clone(),
             channel: u.channel.clone(),
+            index,
         };
         match turns.last_mut() {
-            Some(t) if t.label == label => t.phrases.push(phrase),
+            Some(t) if t.label == label && t.by_hand == by_hand => t.phrases.push(phrase),
             _ => turns.push(Turn {
                 label,
+                by_hand,
                 start: shown(u.start),
                 phrases: vec![phrase],
             }),
         }
     }
+    // Two speakers made one (a rename to the other's name) show once;
+    // "Unknown speaker" only while some phrase is still theirs.
+    let mut speakers = kept.writer.speakers().into_iter().fold(
+        Vec::<Speaker>::new(),
+        |mut all, (_, speaker, label)| {
+            match all.iter_mut().find(|s| s.label == label) {
+                Some(s) => s.nameable |= speaker.is_some(),
+                None => all.push(Speaker {
+                    label,
+                    nameable: speaker.is_some(),
+                }),
+            }
+            all
+        },
+    );
+    if !kept.utterances.is_empty() {
+        speakers
+            .retain(|s| s.label != transcript::UNKNOWN || turns.iter().any(|t| t.label == s.label));
+    }
     MeetingView {
-        // Two speakers made one (a rename to the other's name) show once.
-        speakers: kept.writer.speakers().into_iter().fold(
-            Vec::<Speaker>::new(),
-            |mut all, (_, speaker, label)| {
-                match all.iter_mut().find(|s| s.label == label) {
-                    Some(s) => s.nameable |= speaker.is_some(),
-                    None => all.push(Speaker {
-                        label,
-                        nameable: speaker.is_some(),
-                    }),
-                }
-                all
-            },
-        ),
+        speakers,
         turns,
         id: kept.id,
         title: kept.title,
@@ -720,6 +734,20 @@ async fn rename_speaker(
         .map(|kept| view_in(&app.data, kept))
         .map_err(text)?;
     Ok(RenameView { renamed, meeting })
+}
+
+/// Gives phrases `phrases` of kept meeting `id`, which no speaker covers,
+/// the speaker `to` (`meeting::assign_phrases`).
+#[tauri::command]
+fn assign_phrases(
+    app: State<App>,
+    id: String,
+    phrases: Vec<usize>,
+    to: String,
+) -> Answer<MeetingView> {
+    meeting::assign_phrases(&app.data, &id, &phrases, &to)
+        .map(|kept| view_in(&app.data, kept))
+        .map_err(text)
 }
 
 /// Drops the name the meeting suggested for speaker `label`: not theirs.
@@ -1097,6 +1125,7 @@ pub fn run() {
             list_meetings,
             get_meeting,
             rename_speaker,
+            assign_phrases,
             dismiss_name_hint,
             rename_meeting,
             save_voice,

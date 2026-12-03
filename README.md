@@ -81,7 +81,9 @@ taken up again after the restart.
    transcript changes, the report is written again with the new names,
    and the next meetings name them by themselves. One person split into
    two speakers (it happens) is joined by giving one the other's name,
-   offered as "same speaker". When the meeting itself
+   offered as "same speaker". Short words no speaker could be told
+   for ("Okay", "Mm-hmm") show as "Unknown speaker": click it on a turn
+   (▶ to hear it) and say who said that turn. When the meeting itself
    says who a speaker is ("Luca, can you send the slides?", "I'm Giulia
    from QA"), the page suggests the name with those words: one click
    names them. With many voices known,

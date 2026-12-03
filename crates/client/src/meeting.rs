@@ -1129,6 +1129,31 @@ pub async fn rename_speaker(
     })
 }
 
+/// Gives phrases `phrases` of kept meeting `id` (indexes of its
+/// utterances), which no speaker covers ("Unknown speaker"), the speaker
+/// `to`: another speaker of the meeting, a person's name, or "Unknown
+/// speaker" again. They have no voice: nothing is saved but the label, and
+/// the report is written again from it (by the app, as after a rename).
+pub fn assign_phrases(data: &Path, id: &str, phrases: &[usize], to: &str) -> Result<history::Kept> {
+    let to = to.trim();
+    if to.is_empty() {
+        bail!("the name is empty");
+    }
+    let mut kept = history::load(data, id)?;
+    kept.ensure_transcript()?;
+    for &i in phrases {
+        let Some(u) = kept.utterances.get(i) else {
+            bail!("this meeting has no phrase {i}");
+        };
+        if !kept.writer.assign(u, to) {
+            bail!("phrase {i} has its speaker: rename the speaker instead");
+        }
+    }
+    kept.name_hints.retain(|h| !h.name.eq_ignore_ascii_case(to));
+    history::save(data, &kept)?;
+    Ok(kept)
+}
+
 /// Gives kept meeting `id` a new title: there and on its page. An empty
 /// one is the title a meeting given none gets, "Meeting <displayed start>".
 /// The page is renamed first: a title brainy refused is not kept here. A

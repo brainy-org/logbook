@@ -366,14 +366,20 @@ const REWRITE_DELAY_MS = 8000;
 /** Who is named, and where the field is: the chips (`chips`) or a turn of the transcript (`turn-<n>`). */
 type Naming = { label: string; at: string } | null;
 
+/** The label of the call's words no speaker covers (client transcript.rs). */
+const UNKNOWN = 'Unknown speaker';
+
 /**
  * Speaker `label` being named: the voices it could be first, then the
  * others that match what is typed. The same field for the chips and for a
- * turn of the transcript.
+ * turn of the transcript. With `phrases`, a turn with no speaker's voice
+ * ("Unknown speaker"): only those phrases are given the name, often a
+ * speaker of the meeting, and no voice is saved.
  */
 function NameForm({
   meeting,
   label,
+  phrases,
   busy,
   onRenamed,
   onCancel,
@@ -381,6 +387,7 @@ function NameForm({
 }: {
   meeting: MeetingView;
   label: string;
+  phrases?: number[];
   /** The report is being written: a rename now would race it. */
   busy: boolean;
   /** `doubted`: the new name, when its voice was not saved as it may not be theirs. */
@@ -400,7 +407,7 @@ function NameForm({
   const [active, setActive] = useState(-1);
 
   useEffect(() => {
-    api.speakerCandidates(meeting.id, label).then(setCandidates, () => undefined);
+    if (!phrases) api.speakerCandidates(meeting.id, label).then(setCandidates, () => undefined);
     api.listVoices().then(
       (v) => setKnown(v.map((x) => x.name)),
       () => undefined,
@@ -409,15 +416,19 @@ function NameForm({
 
   // Another speaker here is offered as the same person: diarization may
   // split one in two, and naming one with the other's name joins them.
-  const others = meeting.speakers.map((s) => s.label).filter((l) => l !== label);
+  // For phrases with no voice, the meeting's speakers come first: most
+  // often one of them said it.
+  const others = meeting.speakers.map((s) => s.label).filter((l) => l !== label && l !== UNKNOWN);
   const query = name.trim().toLowerCase();
   const suggestions = [
     ...candidates.map((n) => ({ name: n, note: 'voice close' })),
     ...known
       .filter((n) => !candidates.includes(n) && !others.includes(n))
       .map((n) => ({ name: n, note: null })),
-    ...others.map((n) => ({ name: n, note: 'same speaker' })),
-  ].filter((v) => v.name.toLowerCase().includes(query));
+    ...others.map((n) => ({ name: n, note: phrases ? 'in this meeting' : 'same speaker' })),
+  ]
+    .sort((a, b) => (phrases ? Number(b.note !== null) - Number(a.note !== null) : 0))
+    .filter((v) => v.name.toLowerCase().includes(query));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -425,6 +436,12 @@ function NameForm({
     setSaving(true);
     onError(null);
     try {
+      if (phrases) {
+        const m = await api.assignPhrases(meeting.id, phrases, name.trim());
+        const what = phrases.length === 1 ? 'This phrase is' : 'These phrases are';
+        onRenamed(m, `${what} now ${name.trim()}'s.`, null);
+        return;
+      }
       const done = await renameSpeaker(meeting.id, label, name.trim());
       onRenamed(done.meeting, done.message, done.doubted);
     } catch (err) {
@@ -465,7 +482,7 @@ function NameForm({
               else onCancel();
             }
           }}
-          placeholder={`Who is ${label}?`}
+          placeholder={phrases ? 'Who said this?' : `Who is ${label}?`}
           className={`${compactFieldClass} w-52`}
         />
         {open && suggestions.length > 0 && (
@@ -805,6 +822,7 @@ function Transcript({
             <NameForm
               meeting={meeting}
               label={t.label}
+              phrases={t.byHand ? t.phrases.map((p) => p.index) : undefined}
               busy={busy}
               onRenamed={onRenamed}
               onCancel={() => onNaming(null)}
@@ -812,10 +830,10 @@ function Transcript({
             />
           ) : (
             <p className="text-sm">
-              {nameable(meeting, t.label) ? (
+              {(t.byHand ? meeting.expired === null : nameable(meeting, t.label)) ? (
                 <button
                   type="button"
-                  title={`Give ${t.label} a name`}
+                  title={t.byHand ? 'Say who said this' : `Give ${t.label} a name`}
                   onClick={() => onNaming({ label: t.label, at: `turn-${i}` })}
                   className="font-semibold decoration-dotted underline-offset-4 hover:text-accent hover:underline"
                 >

@@ -6,7 +6,10 @@
 //! A voice known by name (voices.rs) takes the name instead, or keeps its
 //! number with the name as a question ("Speaker 2 (Luca?)") when it is
 //! not sure. A speaker's label is chosen at its first segment and kept. A speaker's consecutive segments go under one
-//! heading line.
+//! heading line. The call's words no diarized turn covers (a short "Okay"
+//! or "Mm-hmm" over someone else) are "Unknown speaker": they have no
+//! voice, so they are given a speaker by hand, phrase by phrase (`assign`),
+//! never all together, since they are often several people.
 //!
 //! Times are printed on the meeting's displayed clock: 00:00 is its first
 //! word, not its first sample (a meeting of a series starts at the cut,
@@ -19,6 +22,9 @@ use logbook_engine::protocol::{SpeakerVoice, Utterance};
 use serde::{Deserialize, Serialize};
 
 use crate::voices::{Library, Named};
+
+/// The label of the call's words no speaker covers, until given one.
+pub const UNKNOWN: &str = "Unknown speaker";
 
 pub struct Meeting<'a> {
     pub utterances: &'a [Utterance],
@@ -62,6 +68,10 @@ pub struct Writer {
     /// after. 0 in a writer saved before it was kept.
     #[serde(default)]
     offset: f64,
+    /// Phrases no speaker covers, given one by hand (`assign`): (channel,
+    /// start, label). The phrase's own label, not its channel's.
+    #[serde(default)]
+    said: Vec<(String, f64, String)>,
 }
 
 /// The displayed clock's start for a meeting whose first final segments
@@ -154,11 +164,19 @@ impl Writer {
 
     /// Every speaker and its label, the microphone's included, in order
     /// of first appearance: (channel, speaker, label).
+    /// A name given only to phrases by hand comes last, with no speaker.
     pub fn speakers(&self) -> Vec<(String, Option<u32>, String)> {
-        self.names
+        let mut out: Vec<(String, Option<u32>, String)> = self
+            .names
             .iter()
             .map(|((c, s), n)| (c.clone(), *s, n.clone()))
-            .collect()
+            .collect();
+        for (c, _, n) in &self.said {
+            if !out.iter().any(|s| s.2 == *n) {
+                out.push((c.clone(), None, n.clone()));
+            }
+        }
+        out
     }
 
     /// The labels of the speakers a voice could name but none did: "Speaker
@@ -172,6 +190,56 @@ impl Writer {
             }
         }
         out
+    }
+
+    /// The label of phrase `u`: given by hand, or its speaker's.
+    pub fn label_of(&self, u: &Utterance) -> Option<&str> {
+        self.assigned(u)
+            .or_else(|| self.label(&u.channel, u.speaker))
+    }
+
+    /// The label given to phrase `u` by hand (`assign`), if any.
+    pub fn assigned(&self, u: &Utterance) -> Option<&str> {
+        self.said
+            .iter()
+            .find(|(c, s, _)| *c == u.channel && *s == u.start)
+            .map(|(_, _, n)| n.as_str())
+    }
+
+    /// Whether phrase `u` is given its speaker by hand: one of the call's
+    /// (or a room's) that no speaker covers, given one or still "Unknown
+    /// speaker". Not the person recording, whose microphone is not diarized.
+    pub fn by_hand(&self, u: &Utterance) -> bool {
+        u.speaker.is_none() && u.channel != "mic"
+    }
+
+    /// Gives phrase `u`, which no speaker covers (`by_hand`), the label
+    /// `to`: another speaker's (spelled as theirs, in any case), a
+    /// person's name, or "Unknown speaker" again. False for a phrase whose
+    /// speaker diarization found: that is a rename of the speaker.
+    pub fn assign(&mut self, u: &Utterance, to: &str) -> bool {
+        if !self.by_hand(u) {
+            return false;
+        }
+        self.said
+            .retain(|(c, s, _)| !(*c == u.channel && *s == u.start));
+        let to = self
+            .names
+            .iter()
+            .map(|(_, n)| n)
+            .chain(self.said.iter().map(|(_, _, n)| n))
+            .find(|n| n.eq_ignore_ascii_case(to))
+            .cloned()
+            .unwrap_or_else(|| to.to_string());
+        if to.eq_ignore_ascii_case(UNKNOWN) || self.label(&u.channel, None) == Some(to.as_str()) {
+            return true;
+        }
+        let speaker = self.names.iter().any(|(_, n)| *n == to);
+        if !speaker && !self.said.iter().any(|(_, _, n)| *n == to) && !self.person(&to) {
+            self.known.push(to.clone());
+        }
+        self.said.push((u.channel.clone(), u.start, to));
+        true
     }
 
     /// The label of a channel's speaker, once it has spoken.
@@ -196,7 +264,8 @@ impl Writer {
     pub fn rename(&mut self, from: &str, to: &str) -> bool {
         let unnamed = self.names.iter().any(|(_, n)| n == to) && !self.person(to);
         let mut found = false;
-        for (_, name) in &mut self.names {
+        let names = self.names.iter_mut().map(|(_, n)| n);
+        for name in names.chain(self.said.iter_mut().map(|(_, _, n)| n)) {
             if name == from {
                 *name = to.to_string();
                 found = true;
@@ -225,6 +294,9 @@ impl Writer {
     }
 
     fn name_of(&mut self, u: &Utterance, voices: &[SpeakerVoice], known: &Library) -> String {
+        if let Some(name) = self.assigned(u) {
+            return name.to_string();
+        }
         let key = (u.channel.clone(), u.speaker);
         if let Some((_, name)) = self.names.iter().find(|(k, _)| *k == key) {
             return name.clone();
@@ -246,7 +318,7 @@ impl Writer {
         let numbered = match (u.channel.as_str(), u.speaker) {
             ("mic", None) => self.me.clone(),
             ("mic", Some(_)) => format!("Room {}", count(true) + 1),
-            (_, None) => "Unknown speaker".to_string(),
+            (_, None) => UNKNOWN.to_string(),
             (_, Some(_)) => format!("Speaker {}", count(false) + 1),
         };
         let name = match named {
@@ -385,6 +457,41 @@ mod tests {
         let text = again.body(&utterances, &[], &Library::default());
         assert_eq!(text.matches("**Marco**").count(), 1);
         assert_eq!(text.matches("**Speaker 2**").count(), 1);
+    }
+
+    #[test]
+    fn phrases_no_speaker_covers_are_given_one_by_hand() {
+        let utterances = vec![
+            u("mic", None, 1.0, "Buongiorno."),
+            u("system", Some(0), 2.0, "Ciao."),
+            u("system", None, 3.0, "Okay."),
+            u("system", Some(1), 4.0, "Eccomi."),
+            u("system", None, 5.0, "Mm-hmm."),
+        ];
+        let mut w = Writer::new("Marco", 0.0);
+        w.body(&utterances, &[], &Library::default());
+        assert_eq!(w.label_of(&utterances[2]), Some(UNKNOWN));
+        // A speaker's phrase, or the person recording's, is not given by hand.
+        assert!(!w.assign(&utterances[1], "Luca"));
+        assert!(!w.assign(&utterances[0], "Luca"));
+        // One to another speaker, spelled as theirs; one to a new name.
+        assert!(w.assign(&utterances[2], "speaker 2"));
+        assert!(w.assign(&utterances[4], "Anna"));
+        assert_eq!(w.label_of(&utterances[2]), Some("Speaker 2"));
+        assert_eq!(w.label_of(&utterances[4]), Some("Anna"));
+        assert!(w.person("Anna"));
+        assert!(w.speakers().iter().any(|s| s.2 == "Anna" && s.1.is_none()));
+        // Its speaker renamed, the phrase follows.
+        assert!(w.rename("Speaker 2", "Luca"));
+        assert_eq!(w.label_of(&utterances[2]), Some("Luca"));
+        let mut again = w.clone();
+        again.previous = None;
+        let text = again.body(&utterances, &[], &Library::default());
+        assert!(!text.contains(UNKNOWN));
+        assert_eq!(text.matches("**Luca**").count(), 1);
+        // And back to no one.
+        assert!(w.assign(&utterances[4], "unknown speaker"));
+        assert_eq!(w.label_of(&utterances[4]), Some(UNKNOWN));
     }
 
     #[test]

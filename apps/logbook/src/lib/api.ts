@@ -200,8 +200,11 @@ export interface MeetingView {
   speakers: { label: string; nameable: boolean }[];
   turns: {
     label: string;
+    /** Its phrases have no speaker's voice ("Unknown speaker", or given one by hand): named phrase by phrase (`assignPhrases`). */
+    byHand: boolean;
     start: number;
-    phrases: { start: number; end: number; text: string; channel: string }[];
+    /** `index`: the phrase's among the meeting's, for `assignPhrases`. */
+    phrases: { start: number; end: number; text: string; channel: string; index: number }[];
   }[];
   /** When its transcript and screenshots were removed from this computer (RFC 3339). */
   expired: string | null;
@@ -316,6 +319,9 @@ export const api = {
     samples(await invoke<unknown>('phrase_audio', { id, channel, start, end })),
   renameSpeaker: (id: string, from: string, to: string) =>
     invoke<{ renamed: Renamed; meeting: MeetingView }>('rename_speaker', { id, from, to }),
+  /** Phrases no speaker covers given the speaker `to` (another speaker's label, a name, or "Unknown speaker"). */
+  assignPhrases: (id: string, phrases: number[], to: string) =>
+    invoke<MeetingView>('assign_phrases', { id, phrases, to }),
   /** The voice of speaker `name` saved under that name although it was doubted. */
   dismissNameHint: (id: string, label: string) =>
     invoke<MeetingView>('dismiss_name_hint', { id, label }),
