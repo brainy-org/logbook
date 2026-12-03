@@ -415,7 +415,7 @@ export function SettingsPage({
               <>
                 <Field
                   label="brainy's address"
-                  help="The address you open brainy at, not its MCP one: https://brainy.example.com, not …/api/mcp."
+                  help="The address you open brainy at, not its MCP one: https://brainy.example.com, not …/mcp."
                 >
                   <input
                     value={s.brainy.url}

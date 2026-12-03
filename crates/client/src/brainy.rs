@@ -786,9 +786,10 @@ fn is_id(text: &str) -> bool {
 }
 
 /// The page id at the end of a page's address, `…/w/<workspace>/<page>`.
-/// brainy's address from what a person pasted: its MCP endpoint
-/// (`…/api/mcp`), an API path or a page's address (`…/w/<workspace>/<page>`)
-/// are cut back to the address the app is served at.
+/// brainy's address from what a person pasted: its MCP endpoint (`…/mcp`,
+/// or `…/api/mcp`, its address until 2026-12-03), an API path or a page's
+/// address (`…/w/<workspace>/<page>`) are cut back to the address the app
+/// is served at.
 pub fn base_url(url: &str) -> String {
     let url = url.trim().split(['?', '#']).next().unwrap_or_default();
     let url = url.trim_end_matches('/');
@@ -806,6 +807,13 @@ pub fn base_url(url: &str) -> String {
         })
         .min()
         .unwrap_or(url.len());
+    // The MCP endpoint at the root, as brainy's Settings shows it: only as
+    // the last segment, so a page or a path that merely contains it stays.
+    let cut = if url[path..cut].ends_with("/mcp") {
+        cut - "/mcp".len()
+    } else {
+        cut
+    };
     url[..cut].to_string()
 }
 
@@ -917,6 +925,8 @@ mod tests {
             "https://brainy.example.com/",
             " https://brainy.example.com/api/mcp ",
             "https://brainy.example.com/api/mcp/",
+            "https://brainy.example.com/mcp",
+            "https://brainy.example.com/mcp/",
             "https://brainy.example.com/api",
             "https://brainy.example.com/api/v1/workspaces?x=1",
             "https://brainy.example.com/w/abc/def#b",
@@ -929,6 +939,9 @@ mod tests {
             base_url("https://x.org/brainy/api/mcp"),
             "https://x.org/brainy"
         );
+        assert_eq!(base_url("https://x.org/brainy/mcp"), "https://x.org/brainy");
+        assert_eq!(base_url("https://mcp"), "https://mcp");
+        assert_eq!(base_url("https://x.org/mcpx"), "https://x.org/mcpx");
         assert_eq!(base_url("https://x.org/apis"), "https://x.org/apis");
         assert_eq!(
             base_url("http://localhost:3000/wiki"),
