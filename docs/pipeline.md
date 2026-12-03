@@ -342,7 +342,9 @@ page: a meeting finished again does not ask the model again.
 
 A speaker renamed afterwards (the app's meeting page) is renamed on the
 page (where the report names them) and in the history; the app then writes the report again with the
-new names (docs/app.md).
+new names (docs/app.md). Renamed to another speaker's name, the two are
+one speaker from then on: diarization split one person in two
+(`Writer::rename`).
 
 ## Measured
 

@@ -223,6 +223,8 @@ export interface Renamed {
   voice_error: string | null;
   /** Not saved because it may not be theirs; `saveVoice` saves it anyway. */
   voice_doubt: string | null;
+  /** The name was another speaker's: the two are one speaker now. */
+  merged: boolean;
   page_blocks: number;
 }
 

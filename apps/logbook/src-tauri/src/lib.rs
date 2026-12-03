@@ -622,15 +622,20 @@ fn view(kept: history::Kept, audio: bool) -> MeetingView {
         }
     }
     MeetingView {
-        speakers: kept
-            .writer
-            .speakers()
-            .into_iter()
-            .map(|(_, speaker, label)| Speaker {
-                label,
-                nameable: speaker.is_some(),
-            })
-            .collect(),
+        // Two speakers made one (a rename to the other's name) show once.
+        speakers: kept.writer.speakers().into_iter().fold(
+            Vec::<Speaker>::new(),
+            |mut all, (_, speaker, label)| {
+                match all.iter_mut().find(|s| s.label == label) {
+                    Some(s) => s.nameable |= speaker.is_some(),
+                    None => all.push(Speaker {
+                        label,
+                        nameable: speaker.is_some(),
+                    }),
+                }
+                all
+            },
+        ),
         turns,
         id: kept.id,
         title: kept.title,

@@ -121,7 +121,13 @@ impl Writer {
 
     /// "Recorded … · 1 h 2 min · Marco, Speaker 1", and the warnings.
     pub fn header(&self, started: &str, duration_s: f64, warnings: &[String]) -> String {
-        let speakers: Vec<&str> = self.names.iter().map(|(_, n)| n.as_str()).collect();
+        // Two speakers made one (`rename`) are listed once.
+        let mut speakers: Vec<&str> = Vec::new();
+        for (_, n) in &self.names {
+            if !speakers.contains(&n.as_str()) {
+                speakers.push(n);
+            }
+        }
         let mut out = format!(
             "Recorded {} · {} · {}\n\n",
             started,
@@ -155,18 +161,20 @@ impl Writer {
             .collect()
     }
 
-    /// The label of a channel's speaker, once it has spoken.
     /// The labels of the speakers a voice could name but none did: "Speaker
-    /// 2", "Room 1", "Speaker 3 (Luca?)" (a name not sure). Not the person
-    /// recording, nor "Unknown speaker", which no voice stands for.
+    /// 2", "Room 1", "Speaker 3 (Luca?)" (a name not sure), each once. Not
+    /// the person recording, nor "Unknown speaker", which no voice stands for.
     pub fn unnamed(&self) -> Vec<String> {
-        self.names
-            .iter()
-            .filter(|((_, s), n)| s.is_some() && !self.known.contains(n))
-            .map(|(_, n)| n.clone())
-            .collect()
+        let mut out: Vec<String> = Vec::new();
+        for ((_, s), n) in &self.names {
+            if s.is_some() && !self.known.contains(n) && !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        out
     }
 
+    /// The label of a channel's speaker, once it has spoken.
     pub fn label(&self, channel: &str, speaker: Option<u32>) -> Option<&str> {
         self.names
             .iter()
@@ -174,9 +182,19 @@ impl Writer {
             .map(|(_, n)| n.as_str())
     }
 
+    /// Whether `label` names a person: the one recording, or a name given
+    /// by voice or by hand; not "Speaker 2", "Room 1", "Unknown speaker".
+    pub fn person(&self, label: &str) -> bool {
+        label == self.me || self.known.iter().any(|k| k == label)
+    }
+
     /// Gives the speaker labelled `from` the label `to`: the person's name,
-    /// which no other speaker of the meeting takes from then on.
+    /// which no other speaker of the meeting takes from then on. A `to`
+    /// another speaker already has makes the two one speaker (one person
+    /// split in two by diarization); one that is not a person's name
+    /// ("Speaker 1") stays a speaker to name.
     pub fn rename(&mut self, from: &str, to: &str) -> bool {
+        let unnamed = self.names.iter().any(|(_, n)| n == to) && !self.person(to);
         let mut found = false;
         for (_, name) in &mut self.names {
             if name == from {
@@ -184,7 +202,7 @@ impl Writer {
                 found = true;
             }
         }
-        if found && !self.known.iter().any(|k| k == to) {
+        if found && !unnamed && !self.known.iter().any(|k| k == to) {
             self.known.push(to.to_string());
         }
         if self.previous.as_deref() == Some(from) {
@@ -341,6 +359,32 @@ mod tests {
         assert_eq!(w.unnamed(), ["Speaker 1", "Speaker 2"]);
         w.rename("Speaker 1", "Luca");
         assert_eq!(w.unnamed(), ["Speaker 2"]);
+    }
+
+    #[test]
+    fn two_speakers_renamed_alike_are_one() {
+        let utterances = vec![
+            u("mic", None, 1.0, "Buongiorno."),
+            u("system", Some(0), 2.0, "Ciao."),
+            u("system", Some(1), 3.0, "Eccomi."),
+            u("system", Some(2), 4.0, "Ci sono."),
+        ];
+        let mut w = Writer::new("Marco", 0.0);
+        w.body(&utterances, &[], &Library::default());
+        // Diarization split Marco: Speaker 1 is him too.
+        assert!(w.rename("Speaker 1", "Marco"));
+        // Speaker 3 and Speaker 2 are one person, still to be named.
+        assert!(w.rename("Speaker 3", "Speaker 2"));
+        assert_eq!(w.unnamed(), ["Speaker 2"]);
+        assert!(
+            w.header("2026-12-03 10:06", 60.0, &[])
+                .ends_with("· Marco, Speaker 2\n\n")
+        );
+        let mut again = w.clone();
+        again.previous = None;
+        let text = again.body(&utterances, &[], &Library::default());
+        assert_eq!(text.matches("**Marco**").count(), 1);
+        assert_eq!(text.matches("**Speaker 2**").count(), 1);
     }
 
     #[test]

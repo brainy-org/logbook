@@ -748,23 +748,24 @@ fn renamed_turn(markdown: &str, from: &str, to: &str) -> Option<String> {
 
 /// The header ("Recorded … · 12 min · Marco, Speaker 2") with `from`
 /// renamed in its list of speakers, the part after the last " · " of its
-/// first line.
+/// first line; listed once when `to` already was (two speakers made one).
 fn renamed_header(markdown: &str, from: &str, to: &str) -> Option<String> {
     let (first, rest) = markdown.split_once('\n').unwrap_or((markdown, ""));
     let (head, list) = first.rsplit_once(" · ")?;
-    let from = escape(from);
+    let (from, to) = (escape(from), escape(to));
     let mut found = false;
-    let names: Vec<String> = list
-        .split(", ")
-        .map(|n| {
-            if n == from {
-                found = true;
-                escape(to)
-            } else {
-                n.to_string()
-            }
-        })
-        .collect();
+    let mut names: Vec<String> = Vec::new();
+    for n in list.split(", ") {
+        let n = if n == from {
+            found = true;
+            to.clone()
+        } else {
+            n.to_string()
+        };
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
     if !found {
         return None;
     }
@@ -905,6 +906,15 @@ mod tests {
         assert_eq!(
             renamed_header("Recorded … · 1 min · Marco", "Anna", "Bo"),
             None
+        );
+        assert_eq!(
+            renamed_header(
+                "Recorded … · 1 min · Marco, Speaker 1, Anna",
+                "Speaker 1",
+                "Marco"
+            )
+            .as_deref(),
+            Some("Recorded … · 1 min · Marco, Anna")
         );
     }
 

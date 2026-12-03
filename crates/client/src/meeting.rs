@@ -1055,6 +1055,8 @@ pub struct Renamed {
     pub enrolled: Option<voices::Enrolled>,
     pub voice_error: Option<String>,
     pub voice_doubt: Option<String>,
+    /// The name was another speaker's: the two are one speaker now.
+    pub merged: bool,
     /// Blocks of the brainy page that changed.
     pub page_blocks: usize,
 }
@@ -1070,7 +1072,8 @@ pub fn dismiss_name_hint(data: &Path, id: &str, label: &str) -> Result<history::
 
 /// Renames the speaker labelled `from` in kept meeting `id`: in the
 /// history, in its page (with `brainy`), and saves its voice under `to`
-/// when the meeting's voices are still kept and it spoke long enough.
+/// when the meeting's voices are still kept and it spoke long enough. A
+/// `to` another speaker has makes the two one speaker (`Renamed::merged`).
 pub async fn rename_speaker(
     data: &Path,
     id: &str,
@@ -1084,9 +1087,16 @@ pub async fn rename_speaker(
     }
     let mut kept = history::load(data, id)?;
     kept.ensure_transcript()?;
-    if kept.writer.speakers().iter().any(|s| s.2 == to) {
-        bail!("another speaker of this meeting is already {to}");
-    }
+    // Another speaker's name (any case, spelled as theirs): diarization
+    // split one person in two, and the two become one speaker.
+    let other = kept
+        .writer
+        .speakers()
+        .into_iter()
+        .map(|s| s.2)
+        .find(|label| label != from && label.eq_ignore_ascii_case(to));
+    let merged = other.is_some();
+    let to = other.as_deref().unwrap_or(to);
     if !kept.writer.rename(from, to) {
         bail!("no speaker of this meeting is {from}");
     }
@@ -1094,12 +1104,15 @@ pub async fn rename_speaker(
     kept.name_hints
         .retain(|h| h.label != from && !h.name.eq_ignore_ascii_case(to));
     let (mut enrolled, mut voice_error, mut voice_doubt) = (None, None, None);
-    match voices::name(data, id, from, to, false) {
-        Ok(e) => enrolled = Some(e),
-        Err(error) => match error.downcast_ref::<voices::Doubted>() {
-            Some(doubt) => voice_doubt = Some(doubt.to_string()),
-            None => voice_error = Some(format!("{error:#}")),
-        },
+    // A voice is saved under a person's name, never under "Speaker 2".
+    if kept.writer.person(to) {
+        match voices::name(data, id, from, to, false) {
+            Ok(e) => enrolled = Some(e),
+            Err(error) => match error.downcast_ref::<voices::Doubted>() {
+                Some(doubt) => voice_doubt = Some(doubt.to_string()),
+                None => voice_error = Some(format!("{error:#}")),
+            },
+        }
     }
     voices::relabel(data, id, from, to)?;
     let mut page_blocks = 0;
@@ -1111,6 +1124,7 @@ pub async fn rename_speaker(
         enrolled,
         voice_error,
         voice_doubt,
+        merged,
         page_blocks,
     })
 }

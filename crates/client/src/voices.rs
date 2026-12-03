@@ -507,8 +507,16 @@ pub fn name(
             heard.encoder
         );
     }
-    let s = heard_speaker(heard, speaker).with_context(|| format!("meeting {id}"))?;
-    if s.voice.seconds < MIN_ENROLL {
+    // Two speakers made one (meeting.rs `rename_speaker`) share a label:
+    // each voice long enough is the person's.
+    let all = heard_speakers(heard, speaker).with_context(|| format!("meeting {id}"))?;
+    let enough: Vec<&HeardSpeaker> = all
+        .iter()
+        .copied()
+        .filter(|s| s.voice.seconds >= MIN_ENROLL)
+        .collect();
+    if enough.is_empty() {
+        let s = longest(&all);
         bail!(
             "{} spoke alone for {:.0} s in meeting {id}: too little to know the voice again",
             s.label,
@@ -516,17 +524,19 @@ pub fn name(
         );
     }
     let mut lib = Library::load(data)?;
-    if !anyway && let Some(doubt) = lib.doubt(name, &s.voice) {
+    if !anyway && let Some(doubt) = enough.iter().find_map(|s| lib.doubt(name, &s.voice)) {
         return Err(doubt.into());
     }
-    lib.add(
-        name,
-        Print {
-            embedding: s.voice.embedding.clone(),
-            seconds: s.voice.seconds,
-            meeting: id.clone(),
-        },
-    );
+    for s in &enough {
+        lib.add(
+            name,
+            Print {
+                embedding: s.voice.embedding.clone(),
+                seconds: s.voice.seconds,
+                meeting: id.clone(),
+            },
+        );
+    }
     lib.save(data)?;
     let prints = lib
         .people
@@ -535,9 +545,9 @@ pub fn name(
         .map_or(0, |p| p.prints.len());
     Ok(Enrolled {
         meeting: id.clone(),
-        label: s.label.clone(),
+        label: enough[0].label.clone(),
         name: name.to_string(),
-        seconds: s.voice.seconds,
+        seconds: enough.iter().map(|s| s.voice.seconds).sum(),
         prints,
     })
 }
@@ -559,15 +569,16 @@ pub fn candidates(
     if heard.encoder != encoder() {
         return Ok(Vec::new());
     }
-    let Ok(s) = heard_speaker(&heard, speaker) else {
+    let Ok(all) = heard_speakers(&heard, speaker) else {
         return Ok(Vec::new());
     };
-    Ok(Library::load(data)?.candidates(&s.voice, taken, CANDIDATES))
+    Ok(Library::load(data)?.candidates(&longest(&all).voice, taken, CANDIDATES))
 }
 
-/// The one speaker of `heard` that `wanted` names: its label, any case,
-/// or the number of "Speaker N".
-fn heard_speaker<'a>(heard: &'a Heard, wanted: &str) -> Result<&'a HeardSpeaker> {
+/// The speakers of `heard` that `wanted` names: its label, any case, or
+/// the number of "Speaker N". Several only when they share one label: two
+/// speakers made one.
+fn heard_speakers<'a>(heard: &'a Heard, wanted: &str) -> Result<Vec<&'a HeardSpeaker>> {
     let wanted = wanted.trim();
     let matches: Vec<&HeardSpeaker> = heard
         .speakers
@@ -580,9 +591,8 @@ fn heard_speaker<'a>(heard: &'a Heard, wanted: &str) -> Result<&'a HeardSpeaker>
                     .is_some_and(|n| n == wanted)
         })
         .collect();
-    match matches.as_slice() {
-        [s] => Ok(s),
-        [] => bail!(
+    match matches.first() {
+        None => bail!(
             "no speaker {wanted}; there are: {}",
             heard
                 .speakers
@@ -591,8 +601,20 @@ fn heard_speaker<'a>(heard: &'a Heard, wanted: &str) -> Result<&'a HeardSpeaker>
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        _ => bail!("more than one speaker is {wanted}"),
+        Some(first) if matches.iter().any(|s| s.label != first.label) => {
+            bail!("more than one speaker is {wanted}")
+        }
+        Some(_) => Ok(matches),
     }
+}
+
+/// The one of `speakers` (never empty) heard the longest.
+fn longest<'a>(speakers: &[&'a HeardSpeaker]) -> &'a HeardSpeaker {
+    speakers
+        .iter()
+        .copied()
+        .max_by(|a, b| a.voice.seconds.total_cmp(&b.voice.seconds))
+        .expect("at least one speaker")
 }
 
 /// Changes a speaker's label in a kept meeting's voices, after it was
@@ -824,6 +846,33 @@ mod tests {
         assert_eq!(Library::load(&data).unwrap().people[0].prints.len(), 2);
         forget(&data, "Luca").unwrap();
         assert_eq!(Library::load(&data).unwrap().people.len(), 1);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn two_speakers_made_one_are_both_the_persons_voice() {
+        let data = std::env::temp_dir().join(format!("logbook-merged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let speakers = vec![
+            HeardSpeaker {
+                label: "Luca".into(),
+                voice: voice(&[1.0, 0.0], 40.0),
+            },
+            HeardSpeaker {
+                label: "Speaker 2".into(),
+                voice: voice(&[1.0, 0.1], 25.0),
+            },
+        ];
+        remember(
+            &data,
+            "20261203-100600",
+            &heard("2026-12-03T10:06:00+01:00", None, speakers),
+        )
+        .unwrap();
+        relabel(&data, "20261203-100600", "Speaker 2", "Luca").unwrap();
+        let enrolled = name(&data, "last", "Luca", "Luca", false).unwrap();
+        assert_eq!(enrolled.seconds, 65.0);
+        assert_eq!(enrolled.prints, 2);
         let _ = std::fs::remove_dir_all(&data);
     }
 }

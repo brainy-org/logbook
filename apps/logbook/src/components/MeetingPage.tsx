@@ -407,13 +407,17 @@ function NameForm({
     );
   }, [meeting.id, label]);
 
-  // Never a name another speaker here already has.
-  const taken = meeting.speakers.map((s) => s.label);
+  // Another speaker here is offered as the same person: diarization may
+  // split one in two, and naming one with the other's name joins them.
+  const others = meeting.speakers.map((s) => s.label).filter((l) => l !== label);
   const query = name.trim().toLowerCase();
   const suggestions = [
-    ...candidates.map((n) => ({ name: n, close: true })),
-    ...known.filter((n) => !candidates.includes(n)).map((n) => ({ name: n, close: false })),
-  ].filter((v) => !taken.includes(v.name) && v.name.toLowerCase().includes(query));
+    ...candidates.map((n) => ({ name: n, note: 'voice close' })),
+    ...known
+      .filter((n) => !candidates.includes(n) && !others.includes(n))
+      .map((n) => ({ name: n, note: null })),
+    ...others.map((n) => ({ name: n, note: 'same speaker' })),
+  ].filter((v) => v.name.toLowerCase().includes(query));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -483,7 +487,7 @@ function NameForm({
                   }`}
                 >
                   {v.name}
-                  {v.close && <span className={`text-xs ${mutedTextClass}`}>voice close</span>}
+                  {v.note && <span className={`text-xs ${mutedTextClass}`}>{v.note}</span>}
                 </button>
               </li>
             ))}
@@ -562,6 +566,10 @@ function Speakers({
  */
 async function renameSpeaker(id: string, from: string, to: string) {
   const { renamed, meeting } = await api.renameSpeaker(id, from, to);
+  if (renamed.merged && !renamed.enrolled && !renamed.voice_doubt && !renamed.voice_error) {
+    // Joined to a speaker still to name: no person's voice to save.
+    return { meeting, message: `${from} and ${to} are one speaker now.`, doubted: null };
+  }
   const voice = renamed.enrolled
     ? `Their voice is saved: the next meetings name ${renamed.enrolled.name} by themselves` +
       (renamed.enrolled.seconds < 30
@@ -572,7 +580,7 @@ async function renameSpeaker(id: string, from: string, to: string) {
       : `Their voice is not saved (${renamed.voice_error}).`;
   return {
     meeting,
-    message: `${from} is now ${to}. ${voice}`,
+    message: `${renamed.merged ? `${from} and ${to} are one speaker now` : `${from} is now ${to}`}. ${voice}`,
     doubted: renamed.voice_doubt ? to : null,
   };
 }
