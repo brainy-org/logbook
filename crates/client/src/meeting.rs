@@ -573,6 +573,13 @@ pub async fn fill_fields(
     }
     let started = DateTime::parse_from_rfc3339(&kept.started)
         .with_context(|| format!("the meeting's start {} is not a time", kept.started))?;
+    let examples = match examples(b, &collection, &asked, &page.id).await {
+        Ok(examples) => examples,
+        Err(error) => {
+            warn!("the past meetings were not read for the fields: {error:#}");
+            Vec::new()
+        }
+    };
     let request = FieldsRequest {
         title: kept.title.clone(),
         started: minute(&started),
@@ -580,6 +587,7 @@ pub async fn fill_fields(
         speakers: kept.writer.speakers().into_iter().map(|s| s.2).collect(),
         report: report.to_string(),
         fields: asked.clone(),
+        examples,
     };
     let values = backend.fields(request).await?;
     if values.is_empty() {
@@ -592,6 +600,35 @@ pub async fn fill_fields(
     }
     b.set_properties(&page.id, &serde_json::Value::Object(values))
         .await
+}
+
+/// The collection's latest rows but `page`, the newest first, as the
+/// fields' model is given them (engine fields.rs, `example`): how the
+/// person files a meeting, corrected by hand. One query per meeting.
+async fn examples(
+    b: &Brainy,
+    collection: &Collection,
+    asked: &[Field],
+    page: &str,
+) -> Result<Vec<logbook_engine::protocol::Example>> {
+    let sort: Vec<serde_json::Value> = collection
+        .date()
+        .map(|d| json!({ "property": d.name, "direction": "descending" }))
+        .into_iter()
+        .collect();
+    let rows = b
+        .query(
+            &collection.id,
+            &json!({ "filters": [], "sort": sort, "limit": fields::EXAMPLES + 1 }),
+        )
+        .await?;
+    Ok(rows
+        .rows
+        .iter()
+        .filter(|row| row.page_id != page)
+        .filter_map(|row| fields::example(asked, &row.title(collection), &row.properties))
+        .take(fields::EXAMPLES)
+        .collect())
 }
 
 /// `fill_fields`, a failure only warned of: the meeting is published

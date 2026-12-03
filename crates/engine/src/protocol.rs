@@ -267,6 +267,19 @@ pub struct FieldsRequest {
     /// The report, or the notes without one.
     pub report: String,
     pub fields: Vec<Field>,
+    /// Past meetings of the collection as the person filed them (and
+    /// corrected by hand), the newest first: what the model follows to
+    /// name a project the way the person does (engine fields.rs). Left
+    /// out by an older client.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<Example>,
+}
+
+/// A past meeting's row: its title and its fields' values as text.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Example {
+    pub title: String,
+    pub values: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A field to fill: its name, its type (`text`, `number`, `select`,

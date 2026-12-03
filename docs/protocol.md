@@ -195,11 +195,13 @@ the client moves its times by where it started
   `--report-parallel`, the others wait.
 - `POST /fields`, JSON `{"title":"…","started":"2026-11-25 10:00",
   "duration_min":175,"speakers":["…"],"report":"…","fields":[{"name":
-  "Progetto","type":"select","options":["BCservice"]}]}`: the fields of
+  "Progetto","type":"select","options":["BCservice"]}],"examples":[{
+  "title":"…","values":{"Progetto":"CETENA",…}}]}`: the fields of
   the meeting's row in a brainy collection, filled by the server's model
   from the report (engine fields.rs; docs/pipeline.md, "Fields"). The
   client sends the collection's own fields (`text`, `number`, `select`,
-  `multi_select`, `checkbox`): the server never talks to brainy. Answers
+  `multi_select`, `checkbox`) and its latest rows as `examples` (at most
+  40 read, left out by an older client): the server never talks to brainy. Answers
   `200 {"values":{"Progetto":"BCservice",…}}`, a field the meeting says
   nothing about left out; `501` and `502` as `/reports`, with its limits
   and its slots.

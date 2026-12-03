@@ -290,8 +290,16 @@ set when the row is made; once the report is written, the report's
 model fills the collection's other fields from it
 (`crates/engine/src/fields.rs`, `fill_fields`, `POST /fields` on a
 server): text, numbers, selects, multi-selects and checkboxes, by the
-collection's own names and options, in the report's language. A select
-value the collection lacks is added as an option first (`extend`). The
+collection's own names and options, in the report's language. With
+them go the collection's latest 40 rows, newest first (title, texts cut
+to 200 characters, selects): a project the meeting does not name (a
+ship, a colleague, a subproject) is given as the person files it, and a
+value corrected by hand in brainy is an example for the next meeting. A
+project neither the report nor the rows tell is left empty, never put
+in a catch-all option ("Interno") as a guess: an empty field is seen, a
+wrong one hides among the right ones
+(`docs/decisions/2026-12-03-the-project-learnt-from-past-meetings.md`).
+A select value the collection lacks is added as an option first (`extend`). The
 fields are what Ask queries (client ask.rs): a question about the last
 meeting on a subject is a filter and an order on them, which finds it
 among ten thousand meetings as among ten; a search ranked by relevance

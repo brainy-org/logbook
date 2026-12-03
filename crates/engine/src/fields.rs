@@ -5,13 +5,16 @@
 //! a search through thousands of reports. The collection is the person's:
 //! the fields come with their names, types and options, and the model
 //! fills those, in the report's language. The date is not asked: the
-//! client sets it.
+//! client sets it. The collection's latest rows come with them, as the
+//! person filed them and corrected them by hand: a project the meeting
+//! does not name (a ship, a colleague, a subproject) is given as the
+//! person gives it, and each correction teaches the next meeting.
 
 use anyhow::{Result, bail};
 use serde_json::{Map, Value};
 
 use crate::llm::{self, Options};
-use crate::protocol::{Field, FieldsRequest};
+use crate::protocol::{Example, Field, FieldsRequest};
 use crate::report::clean;
 
 /// The types a model fills; the others (dates, people, relations,
@@ -21,6 +24,10 @@ pub const FILLED: &[&str] = &["text", "number", "select", "multi_select", "check
 const TEXT_CHARS: usize = 2_000;
 /// The most options of one multi-select value.
 const MANY: usize = 10;
+/// The most past meetings given to the model: some 4 000 tokens.
+pub const EXAMPLES: usize = 40;
+/// The longest text value of a past meeting (a summary's first lines).
+const EXAMPLE_CHARS: usize = 200;
 /// The longest option name.
 const OPTION_CHARS: usize = 100;
 
@@ -42,7 +49,14 @@ it is; a new one only when none does, short and named like the others.
 Rules:
 - Only what the report and the facts say: never invent a project, a name or a number.
 - A project or client field: the project or client the meeting is about, as the options \
-name it (\"BCservice\" for a meeting about BCservice).
+name it (\"BCservice\" for a meeting about BCservice). The past meetings, when given, are \
+how the person files them, corrected by hand: a meeting with the same people, the same \
+kind of title or the same subjects (a product, a ship, a customer's system) as past ones \
+takes their project, unless the report says otherwise. When neither the report nor the \
+past meetings tell which project it is, leave the field out: an empty field is seen and \
+fixed, a wrong one hides among the right ones. A catch-all option (Interno, Internal, \
+Other, General) only for a meeting clearly about that, never as a guess.
+- Past meetings are examples, not this meeting: take no other value from them.
 - A type or kind field (Tipo, Type): the kind of meeting (a call, a daily, a 1:1, a \
 workshop…), never its project or client, even when an option of the field is one.
 - No preamble, no comment, no code fence: the JSON object alone.";
@@ -66,7 +80,25 @@ pub fn write(
     if request.report.trim().is_empty() {
         bail!("the meeting has no report or notes to fill its fields from");
     }
-    let mut user = String::from("Fields:\n");
+    let mut user = String::new();
+    if !request.examples.is_empty() {
+        user.push_str("Past meetings, the newest first:\n");
+        for e in request.examples.iter().take(EXAMPLES) {
+            let values: Map<String, Value> = e
+                .values
+                .iter()
+                .filter(|(name, _)| fields.iter().any(|f| &f.name == *name))
+                .map(|(name, value)| (name.clone(), short(value)))
+                .collect();
+            user.push_str(&format!(
+                "- \"{}\": {}\n",
+                e.title.chars().take(EXAMPLE_CHARS).collect::<String>(),
+                Value::Object(values)
+            ));
+        }
+        user.push('\n');
+    }
+    user.push_str("Fields:\n");
     for f in &fields {
         user.push_str(&format!("- \"{}\" ({})", f.name, f.kind));
         if !f.options.is_empty() {
@@ -93,6 +125,37 @@ pub fn write(
         bail!("the model's fields are not a JSON object: {answer}");
     };
     Ok(checked(&fields, object))
+}
+
+/// A past meeting as the model is given it: its title and the values of
+/// `fields` it has, texts cut to their first lines; none without a value.
+pub fn example(fields: &[Field], title: &str, values: &Map<String, Value>) -> Option<Example> {
+    let values: Map<String, Value> = fields
+        .iter()
+        .filter(|f| matches!(f.kind.as_str(), "text" | "select" | "multi_select"))
+        .filter_map(|f| {
+            let value = values.get(&f.name)?;
+            let empty = value.is_null()
+                || value.as_str().is_some_and(|s| s.trim().is_empty())
+                || value.as_array().is_some_and(Vec::is_empty);
+            (!empty).then(|| (f.name.clone(), short(value)))
+        })
+        .collect();
+    (!values.is_empty()).then(|| Example {
+        title: title.trim().chars().take(EXAMPLE_CHARS).collect(),
+        values,
+    })
+}
+
+/// A text value cut to `EXAMPLE_CHARS`; others as they are.
+fn short(value: &Value) -> Value {
+    match value.as_str() {
+        Some(s) if s.chars().count() > EXAMPLE_CHARS => Value::from(format!(
+            "{}…",
+            s.chars().take(EXAMPLE_CHARS).collect::<String>()
+        )),
+        _ => value.clone(),
+    }
 }
 
 /// The values whose field is asked and whose type is right, cut to size;
@@ -212,5 +275,38 @@ mod tests {
         assert!(
             new_options(&fields, &out) == vec![("Topics".to_string(), vec!["Docker".to_string()])]
         );
+    }
+
+    #[test]
+    fn a_past_meeting_keeps_its_filed_values_cut_short() {
+        let fields = [
+            field("Progetto", "select", &["CETENA"]),
+            field("Sintesi", "text", &[]),
+            field("Durata (min)", "number", &[]),
+            field("Topics", "multi_select", &[]),
+        ];
+        let Value::Object(row) = json!({
+            "Name": "VIKING - Update Navi",
+            "Progetto": "CETENA",
+            "Sintesi": "x".repeat(500),
+            "Durata (min)": "30",
+            "Topics": [],
+        }) else {
+            unreachable!()
+        };
+        let e = example(&fields, " VIKING - Update Navi ", &row).unwrap();
+        assert_eq!(e.title, "VIKING - Update Navi");
+        assert_eq!(e.values["Progetto"], "CETENA");
+        assert_eq!(
+            e.values["Sintesi"].as_str().unwrap().chars().count(),
+            EXAMPLE_CHARS + 1
+        );
+        assert!(!e.values.contains_key("Durata (min)"));
+        assert!(!e.values.contains_key("Topics"));
+
+        let Value::Object(empty) = json!({ "Progetto": "", "Sintesi": null }) else {
+            unreachable!()
+        };
+        assert!(example(&fields, "Call", &empty).is_none());
     }
 }
