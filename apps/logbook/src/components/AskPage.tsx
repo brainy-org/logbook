@@ -79,7 +79,12 @@ export function AskPage({ meetings, turns, setTurns, onOpenMeeting }: Props) {
     return map;
   }, [meetings]);
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [turns.length, waiting]);
+  // A block, not an expression: WebView2's scrollIntoView returns a promise,
+  // which React would take for the effect's cleanup and call, unmounting the
+  // whole window (white) at the next answer or on leaving the page.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [turns.length, waiting]);
 
   const send = async () => {
     const question = draft.trim();

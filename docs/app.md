@@ -192,6 +192,13 @@ the pages), errors from the Rust side, the logs.
   it is started with `CREATE_NO_WINDOW`: the claude and codex CLIs are
   (`command` in engine `llm_cli.rs`), and a new subprocess must be too, or
   a console flashes up every time it runs.
+- **An effect's body is a block unless it returns its cleanup**:
+  `useEffect(() => { el.scrollIntoView(); }, …)`, never
+  `useEffect(() => el.scrollIntoView(), …)`. WebView2's `scrollIntoView`
+  returns a promise (WebKit's returns nothing); React takes it for the
+  cleanup, calls it at the next change or on leaving the page, and the
+  error unmounts the whole window: white on Windows, fine on macOS.
+  Ask did this up to 0.3.9.
 - **The app ends with `parakeet::exit`** (`RunEvent::Exit`, `lib.rs`),
   never `process::exit`: that runs libparakeet's static teardown, which
   on Windows crashes in the GPU driver after a meeting (0xc0000409) and
