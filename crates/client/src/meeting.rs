@@ -2,7 +2,7 @@
 //! (logbook-server or this process) and, with a final pass, to a pending
 //! folder (pending.rs), with the final segments as they come; at the end
 //! the final transcript completed, the report written and put on a brainy
-//! page (never the transcript), the meeting kept in the history
+//! page, the transcript on a sub-page of it, the meeting kept in the history
 //! (history.rs) and the folder removed. On any
 //! failure the folder stays, with whatever was reached, for `finish`.
 //! The CLI and the desktop app both run meetings through here, one
@@ -154,7 +154,7 @@ pub struct Publish {
     /// (clips.rs): with `keep` only.
     pub keep_audio: bool,
     /// Write the meeting as a page in brainy: its report (or its notes
-    /// without one), never the transcript.
+    /// without one), and its transcript on a sub-page of it.
     pub brainy: bool,
     pub brainy_url: Option<String>,
     /// A personal token, or a grant signed in to (signin.rs): never saved
@@ -243,7 +243,8 @@ pub struct Outcome {
     /// The pending folder's name: the id in the history and the voices.
     pub id: String,
     pub page: Option<Page>,
-    /// The final transcript as Markdown: it goes to no page.
+    /// The final transcript as Markdown, as the printed transcript has it
+    /// (its brainy sub-page has it under a link to the meeting's page).
     pub transcript: Option<String>,
     pub report: Option<String>,
     /// Why the report could not be written; the meeting is published anyway.
@@ -487,7 +488,7 @@ impl Pages for Brainy {
 /// "Logbook 2026", by the meeting's start), its date
 /// set at once and its other fields once the report is written
 /// (`fill_fields`): what Ask queries. Without a parent, at the top. The
-/// transcript never goes to brainy: it stays in the history. A parent
+/// transcript goes on a sub-page of it (`put_transcript`). A parent
 /// brainy no longer has does not hold the meeting: the page goes among
 /// the person's own pages.
 async fn new_page(b: &impl Pages, kept: &history::Kept, parent: Option<&str>) -> Result<Page> {
@@ -728,9 +729,10 @@ fn transcript_of(pending: &mut Pending, finalized: &Finalized) -> Result<String>
 /// Brings a pending meeting to its end: its final pass (complete over the
 /// session, the one the server is running, or a new one over the audio
 /// kept here), then the report written, the page made in brainy (its
-/// header and the report, never the transcript), the meeting kept in the
-/// history and the folder removed. On any failure before the page the
-/// folder stays, with whatever was reached, for `finish`.
+/// header and the report) with the transcript on a sub-page of it, the
+/// meeting kept in the history and the folder removed. On any failure
+/// before the transcript is on its page the folder stays, with whatever
+/// was reached, for `finish`.
 pub async fn finish(
     backend: &Backend,
     pending: &mut Pending,
@@ -859,6 +861,25 @@ pub async fn finish(
         }
     }
     kept_meeting.page = pending.meeting.page.clone();
+    if let Some(b) = &page_brainy
+        && kept_meeting.page.is_some()
+    {
+        // Before the report goes on the page: a meeting finished again
+        // after a failure here writes the transcript again, in place of
+        // the one there, and the report once.
+        let written = put_transcript(b, &mut kept_meeting, |page| {
+            pending.meeting.page = Some(page.clone());
+            pending.save()
+        })
+        .await;
+        if let Err(error) = written {
+            return Err(kept(
+                error.context("the transcript was not written to brainy"),
+                &pending.dir,
+            ));
+        }
+        pending.meeting.page = kept_meeting.page.clone();
+    }
     if let Err(error) = remember_voices(pending, &shown) {
         warn!("the meeting's voices were not kept to be named: {error:#}");
     }
@@ -927,7 +948,7 @@ pub async fn finish(
 }
 
 /// `markdown` right under the page's header, its screenshots from
-/// `images`.
+/// `images`: above the link to its transcript, which stays at the end.
 async fn insert_under_header(
     b: &Brainy,
     page: &Page,
@@ -949,6 +970,13 @@ pub async fn write_report(
     kept: &mut history::Kept,
     images: &Path,
 ) {
+    // A transcript that did not go on the page when it was made (sent
+    // there by an older version, or a failure): it goes now.
+    if let Some(b) = brainy
+        && kept.page.as_ref().is_some_and(|p| p.transcript.is_none())
+    {
+        try_put_transcript(b, kept).await;
+    }
     match report_markdown(backend, kept, None).await {
         Ok(Report {
             markdown, names, ..
@@ -1040,12 +1068,81 @@ async fn put_report(
     }
 }
 
+/// The Markdown of `kept`'s transcript page: a line linking to its
+/// meeting's page `page` (`brainy::TRANSCRIPT_OF`: how Ask tells it from
+/// other pages), then the header and every turn with the speakers' names
+/// as the history has them.
+fn transcript_markdown(kept: &history::Kept, page: &str) -> Result<String> {
+    let started = DateTime::parse_from_rfc3339(&kept.started)
+        .with_context(|| format!("the meeting's start {} is not a time", kept.started))?;
+    let header = kept
+        .writer
+        .header(&minute(&started), kept.duration_s, &kept.warnings);
+    Ok(format!(
+        "{}[{}]({page})\n\n{header}---\n\n{}\n",
+        brainy::TRANSCRIPT_OF,
+        transcript::escape(&kept.title),
+        kept.transcript().trim_end()
+    ))
+}
+
+/// `kept`'s transcript on the sub-page of its page that holds it, in
+/// place of what it held; the sub-page made first when there is none, or
+/// brainy no longer has it, and `made` told of the page with its id at
+/// once: kept before the transcript is written, a failure after it
+/// writes the transcript again on the same sub-page, never a second one.
+/// Nothing for a meeting without a page, or whose transcript expired
+/// (the one on brainy stays as it was).
+async fn put_transcript(
+    b: &Brainy,
+    kept: &mut history::Kept,
+    mut made: impl FnMut(&Page) -> Result<()>,
+) -> Result<()> {
+    if kept.expired.is_some() {
+        return Ok(());
+    }
+    let Some(page_id) = kept.page.as_ref().map(|p| p.id.clone()) else {
+        return Ok(());
+    };
+    let markdown = transcript_markdown(kept, &page_id)?;
+    let title = brainy::transcript_title(&kept.title);
+    let page = kept.page.as_mut().expect("checked above");
+    if let Some(id) = page.transcript.clone() {
+        match b.replace_content(&id, &markdown).await {
+            Err(error) if page_gone(&error) => {
+                warn!("{error:#}: the transcript's page is made again")
+            }
+            written => return written,
+        }
+    }
+    let id = b.create_transcript_page(&title, &page.id).await?;
+    page.transcript = Some(id.clone());
+    made(page)?;
+    // brainy puts the link at the end of the meeting's page: a blank line
+    // parts it from the report.
+    if let Err(error) = b.insert_before(&id, brainy::BLANK).await {
+        warn!("no blank line above the transcript's link: {error:#}");
+    }
+    b.append(&id, &markdown).await?;
+    info!("the transcript written to brainy");
+    Ok(())
+}
+
+/// `put_transcript` for a kept meeting, a failure only warned of: the
+/// next change of its speakers, or its report written again, tries again.
+async fn try_put_transcript(b: &Brainy, kept: &mut history::Kept) {
+    if let Err(error) = put_transcript(b, kept, |_| Ok(())).await {
+        warn!("the transcript was not written to brainy: {error:#}");
+    }
+}
+
 /// Writes kept meeting `id`, published without brainy, to a new page
 /// under `parent` (a reference `resolve_page` reads; the top without
 /// one): its header and under it its report, or its notes without one,
-/// as `finish` puts them; the transcript stays in the history. The page is kept with the meeting once made: a report that fails
-/// to go on it leaves `report_error`, and "write the report" puts it
-/// there.
+/// as `finish` puts them, and its transcript on a sub-page (none once it
+/// expired). The page is kept with the meeting once made: a report that
+/// fails to go on it leaves `report_error`, and "write the report" puts
+/// it there, and the transcript with it.
 pub async fn send_to_brainy(
     backend: &Backend,
     data: &Path,
@@ -1062,8 +1159,11 @@ pub async fn send_to_brainy(
         None => None,
     };
     let page = new_page(b, &kept, parent.as_deref()).await?;
-    kept.page = Some(page.clone());
+    kept.page = Some(page);
     history::save(data, &kept)?;
+    try_put_transcript(b, &mut kept).await;
+    history::save(data, &kept)?;
+    let page = kept.page.clone().expect("made above");
     let images = history::images(data, id)?;
     match kept.report.clone() {
         Some(report) => {
@@ -1108,7 +1208,8 @@ pub fn dismiss_name_hint(data: &Path, id: &str, label: &str) -> Result<history::
 }
 
 /// Renames the speaker labelled `from` in kept meeting `id`: in the
-/// history, in its page (with `brainy`), and saves its voice under `to`
+/// history, in its page and its transcript's (with `brainy`), and saves
+/// its voice under `to`
 /// when the meeting's voices are still kept and it spoke long enough. A
 /// `to` another speaker has makes the two one speaker (`Renamed::merged`).
 pub async fn rename_speaker(
@@ -1156,6 +1257,9 @@ pub async fn rename_speaker(
     if let (Some(b), Some(page)) = (brainy, &kept.page) {
         page_blocks = b.rename_speaker(&page.id, from, to).await?;
     }
+    if let Some(b) = brainy {
+        try_put_transcript(b, &mut kept).await;
+    }
     history::save(data, &kept)?;
     Ok(Renamed {
         enrolled,
@@ -1169,9 +1273,16 @@ pub async fn rename_speaker(
 /// Gives phrases `phrases` of kept meeting `id` (indexes of its
 /// utterances), which no speaker covers ("Unknown speaker"), the speaker
 /// `to`: another speaker of the meeting, a person's name, or "Unknown
-/// speaker" again. They have no voice: nothing is saved but the label, and
-/// the report is written again from it (by the app, as after a rename).
-pub fn assign_phrases(data: &Path, id: &str, phrases: &[usize], to: &str) -> Result<history::Kept> {
+/// speaker" again. They have no voice: nothing is saved but the label, the
+/// transcript's page written again (with `brainy`), and the report written
+/// again from it (by the app, as after a rename).
+pub async fn assign_phrases(
+    data: &Path,
+    id: &str,
+    phrases: &[usize],
+    to: &str,
+    brainy: Option<&Brainy>,
+) -> Result<history::Kept> {
     let to = to.trim();
     if to.is_empty() {
         bail!("the name is empty");
@@ -1187,11 +1298,15 @@ pub fn assign_phrases(data: &Path, id: &str, phrases: &[usize], to: &str) -> Res
         }
     }
     kept.name_hints.retain(|h| !h.name.eq_ignore_ascii_case(to));
+    if let Some(b) = brainy {
+        try_put_transcript(b, &mut kept).await;
+    }
     history::save(data, &kept)?;
     Ok(kept)
 }
 
-/// Gives kept meeting `id` a new title: there and on its page. An empty
+/// Gives kept meeting `id` a new title: there, on its page and on its
+/// transcript's (a failure there only warned of). An empty
 /// one is the title a meeting given none gets, "Meeting <displayed start>".
 /// The page is renamed first: a title brainy refused is not kept here. A
 /// page no longer there (deleted, or in brainy's trash, which takes no
@@ -1221,6 +1336,13 @@ pub async fn rename_meeting(
                 warn!("{error:#}: the meeting is renamed, its page is not")
             }
             renamed => renamed?,
+        }
+        if let Some(transcript) = &page.transcript
+            && let Err(error) = b
+                .rename_page(transcript, &brainy::transcript_title(&title))
+                .await
+        {
+            warn!("the transcript's page is not renamed: {error:#}");
         }
     }
     kept.title = title;
@@ -1656,6 +1778,7 @@ mod tests {
                 id: "p".into(),
                 url: "https://b/p".into(),
                 collection: None,
+                transcript: None,
             })
         }
 
@@ -1741,7 +1864,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_page_has_the_header_and_never_the_transcript() {
+    async fn the_page_has_the_header_and_its_sub_page_the_transcript() {
         // Cut at 09:00; the first word at 07:12.4.
         let mut p = pending("first-word");
         let dir = p.dir.clone();
@@ -1778,6 +1901,18 @@ mod tests {
             markdown,
             "Recorded 2026-10-29 09:07 · 1 h 1 min · Speaker 1, Me, Speaker 2 · \
              Note: the call was silent for a while"
+        );
+        // The transcript's page: a link to the meeting's first, what Ask
+        // knows it by, then the header and the turns.
+        let transcript = transcript_markdown(&kept, "p").unwrap();
+        assert!(
+            transcript.starts_with(
+                "Transcript of [Meeting 2026-10-29 09:07](p)\n\n\
+                 Recorded 2026-10-29 09:07 · 1 h 1 min · Speaker 1, Me, Speaker 2\n\n\
+                 > the call was silent for a while\n\n---\n\n\
+                 **Speaker 1** · 00:00\n\n432.4\n\n**Me** · 00:08"
+            ),
+            "{transcript}"
         );
         let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
     }

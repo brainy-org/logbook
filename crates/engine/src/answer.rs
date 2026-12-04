@@ -52,6 +52,9 @@ meeting's subject may be only in a field (Progetto, Project, Tipo) or in its tex
 title. For the last or the next meeting on a subject, look at every page on that subject and \
 compare their dates before answering.
 - A page marked cut=\"yes\" is only its beginning.
+- A meeting's page may end with a passage of its transcript, word for word as it was said, \
+turn by turn (<transcript>): use it for what the report leaves out (a number, a name, who said \
+what), and cite it by its page's number. It is only part of the meeting.
 - Never say how many pages or meetings you were given or how they were found: the person \
 sees it under the answer. Only when the question asks about all of something (every \
 decision, everything on a subject) and the pages are only some of the meetings that match, \
@@ -97,7 +100,10 @@ go\"): every row that matches, up to 200, sorted by date. Each row read costs ti
 more than the question needs.
 - `match` applies to every filter. Never put two alternative subjects with \"all\".
 - `search`: the subject's own words (names, terms), never the whole question: it finds \
-meetings whose fields do not name the subject. Null when the filters find them for sure.
+meetings whose fields do not name the subject, and the passages of the meetings' transcripts \
+that say it, for what their reports leave out. Give it whenever the question asks about \
+something said (a figure, a name, a detail, who said what). Null only when the filters find \
+the meetings for sure and the question is about them as a whole.
 - No filter fits (a subject in no field's options): no filters, sort by date descending, \
 `search` with the subject's words.
 - Only the fields listed, named exactly as listed.
@@ -230,6 +236,8 @@ Rules:
 number in square brackets, [12], exactly as the pages are numbered.
 - Keep names, dates, numbers, decisions, tasks with who owns them and when they are due, and \
 questions left open, exactly.
+- A page's <transcript> is a passage of its meeting's transcript, word for word: take from it \
+what bears on the question as from the page.
 - Only what the pages say: never invent anything.
 - A page that bears on nothing: leave it out. No page bears on the question: answer \"Nothing.\"
 - At most about 800 words. No preamble, no closing remark.";
@@ -273,8 +281,11 @@ fn push_material(user: &mut String, material: &Material<'_>) {
                 user.push_str("No page was found for this question.\n\n");
             }
             for p in *passages {
+                let transcript = p.transcript.as_deref().map_or(String::new(), |t| {
+                    format!("\n<transcript>\n{}\n</transcript>", t.trim())
+                });
                 user.push_str(&format!(
-                    "<page n=\"{}\" title=\"{}\" cut=\"{}\">\n{}\n</page>\n\n",
+                    "<page n=\"{}\" title=\"{}\" cut=\"{}\">\n{}{transcript}\n</page>\n\n",
                     p.n,
                     p.title.replace('"', "'"),
                     if p.cut { "yes" } else { "no" },
@@ -309,6 +320,9 @@ pub struct Passage {
     pub text: String,
     /// Only its beginning: the pages' room is shared.
     pub cut: bool,
+    /// A passage of the meeting's transcript where the search found the
+    /// question's words: what its report may leave out.
+    pub transcript: Option<String>,
 }
 
 /// An earlier question of the conversation and its answer.

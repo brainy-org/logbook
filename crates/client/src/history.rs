@@ -433,6 +433,7 @@ mod tests {
                 id: "p".into(),
                 url: "https://brainy/p".into(),
                 collection: None,
+                transcript: None,
             }),
             writer: Writer::new("Marco", 0.0),
             utterances: vec![Utterance {

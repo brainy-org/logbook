@@ -1,4 +1,5 @@
-//! The meeting's report as a page in brainy, through its REST API (`/api/v1`,
+//! The meeting's report as a page in brainy, and its transcript as a
+//! sub-page of it, through its REST API (`/api/v1`,
 //! a personal token or a grant the person signed in to (signin.rs): brainy's
 //! apps/server/docs/mcp.md, "REST API"). The page is written as the person,
 //! so it lands only where they can write; logbook-server never holds brainy
@@ -21,6 +22,21 @@ use crate::transcript::escape;
 /// (`markdown` in its operations catalog); a long meeting is sent in parts.
 const PART: usize = 150_000;
 
+/// The first line of a meeting's transcript page, before the link to its
+/// meeting's page: how Ask tells a transcript from another page (ask.rs).
+pub const TRANSCRIPT_OF: &str = "Transcript of ";
+
+/// A paragraph that shows as a blank line: brainy keeps no empty one from
+/// Markdown, drops one of spaces (a no-break space too) and shows
+/// `&nbsp;` as it is written; a zero-width space it keeps, and shows
+/// nothing.
+pub const BLANK: &str = "\u{200B}";
+
+/// The title of the transcript page of the meeting titled `title`.
+pub fn transcript_title(title: &str) -> String {
+    format!("Transcript: {title}")
+}
+
 pub struct Brainy {
     base: String,
     auth: Auth,
@@ -42,6 +58,10 @@ pub struct Page {
     /// (meeting.rs, `fill_fields`); none for a page of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
+    /// The id of its sub-page holding the meeting's transcript, once made
+    /// (meeting.rs, `put_transcript`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
 }
 
 /// A collection as `query_collection` describes it: its id and its
@@ -313,9 +333,27 @@ impl Brainy {
         markdown: &str,
         properties: Option<&serde_json::Value>,
     ) -> Result<Page> {
+        self.create("🎙️", title, parent, markdown, properties).await
+    }
+
+    /// An empty page under `parent`, the meeting's page, for its
+    /// transcript: its id. brainy shows it as a link at the end of the
+    /// meeting's page.
+    pub async fn create_transcript_page(&self, title: &str, parent: &str) -> Result<String> {
+        Ok(self.create("📜", title, Some(parent), "", None).await?.id)
+    }
+
+    async fn create(
+        &self,
+        icon: &str,
+        title: &str,
+        parent: Option<&str>,
+        markdown: &str,
+        properties: Option<&serde_json::Value>,
+    ) -> Result<Page> {
         let mut parts = split(markdown, PART).into_iter();
         let mut body =
-            json!({ "title": title, "icon": "🎙️", "content": parts.next().unwrap_or("") });
+            json!({ "title": title, "icon": icon, "content": parts.next().unwrap_or("") });
         if let Some(parent) = parent {
             body["parent_id"] = json!(parent);
         }
@@ -327,11 +365,35 @@ impl Brainy {
             id: created.page_id,
             url: created.url,
             collection: None,
+            transcript: None,
         };
         for part in parts {
             self.append(&page.id, part).await?;
         }
         Ok(page)
+    }
+
+    /// The page's content replaced by `markdown`: its blocks deleted (they
+    /// stay in its history), then the Markdown added in parts. Sub-pages
+    /// under it go too.
+    pub async fn replace_content(&self, page: &str, markdown: &str) -> Result<()> {
+        let ids: Vec<String> = self
+            .blocks(page)
+            .await?
+            .into_iter()
+            .filter(|b| b.depth == 0)
+            .map(|b| b.block_id)
+            .collect();
+        for chunk in ids.chunks(200) {
+            let _: serde_json::Value = self
+                .send(
+                    Method::POST,
+                    "/api/v1/blocks/delete",
+                    &json!({ "block_ids": chunk }),
+                )
+                .await?;
+        }
+        self.append(page, markdown).await
     }
 
     /// The collection `page` is, or the one it shows; none when it shows
@@ -565,6 +627,19 @@ impl Brainy {
             )
             .await?;
         Ok(())
+    }
+
+    /// Inserts Markdown right before a block (a sub-page too); the new
+    /// top-level blocks' ids.
+    pub async fn insert_before(&self, block: &str, markdown: &str) -> Result<Vec<String>> {
+        let inserted: Inserted = self
+            .send(
+                Method::POST,
+                "/api/v1/blocks",
+                &json!({ "content": markdown, "before_block_id": block }),
+            )
+            .await?;
+        Ok(inserted.block_ids)
     }
 
     /// Inserts Markdown right after a block; the new top-level blocks' ids.

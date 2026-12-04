@@ -10,7 +10,10 @@
 //!    thousand as among ten.
 //! 3. When the plan has words, brainy's search (by words and meaning)
 //!    adds the meetings whose fields do not name the subject: a few, after
-//!    the rows.
+//!    the rows. A meeting's transcript page it finds (a sub-page of its
+//!    row, `brainy::TRANSCRIPT_OF`) adds the passage around the words found
+//!    to its meeting's page, never the whole transcript: what the report
+//!    left out is read where it was said.
 //! 4. The pages are read and the model answers from them, told how they
 //!    were chosen ("12 meetings match; the latest 5"). Too many for one
 //!    request (a question over a year of meetings), they are read in
@@ -32,7 +35,7 @@ use logbook_engine::protocol::Field;
 use serde::Serialize;
 use tracing::{info, warn};
 
-use crate::brainy::{Brainy, Collection, Hit, Row, Rows};
+use crate::brainy::{self, Brainy, Collection, Hit, Row, Rows};
 use crate::finishing::HttpStatus;
 
 /// Pages brainy's search is asked for.
@@ -52,6 +55,9 @@ const READ_AT_ONCE: usize = 8;
 const NOTES_AT_ONCE: usize = 3;
 /// brainy's longest query.
 const QUERY_CHARS: usize = 500;
+/// The passage of a transcript given with its meeting's page: some
+/// minutes of talk around the words the search found.
+const EXCERPT_CHARS: usize = 6_000;
 
 /// A page the answer may cite, as `[n]`.
 #[derive(Clone, Debug, Serialize)]
@@ -83,6 +89,9 @@ struct Candidate {
     title: String,
     url: String,
     date: Option<String>,
+    /// The words around the search's best match in it: where a
+    /// transcript's passage is taken. Empty for a row of the query.
+    snippet: String,
 }
 
 /// A query in words: "8 meetings where Progetto is BCservice, by Data,
@@ -190,36 +199,155 @@ fn refused(e: &anyhow::Error) -> bool {
         .is_some_and(|h| h.status == 400)
 }
 
-/// The pages brainy's search finds for `words` under `parent`: searched
-/// under it when it is a top-level page; else everywhere, and only the
-/// rows of `collections` kept.
+/// The pages brainy's search finds for `words` under `parent`, and
+/// whether every one is under it: searched under it when it is a
+/// top-level page; else everywhere, and only the rows of `collections`
+/// kept, and the pages titled as transcripts (whose meeting must then be
+/// among the rows read: `transcript_of`).
 async fn search(
     brainy: &Brainy,
     parent: &str,
     collections: &[Collection],
     words: &str,
-) -> Result<Vec<Hit>> {
+) -> Result<(Vec<Hit>, bool)> {
     let words: String = words.chars().take(QUERY_CHARS).collect();
     match brainy.search(&words, Some(parent), FOUND).await {
-        Ok(found) => Ok(found.results),
+        Ok(found) => Ok((found.results, true)),
         Err(e) if refused(&e) => {
             if collections.is_empty() {
                 // Nothing to keep the search within: no search.
-                return Ok(Vec::new());
+                return Ok((Vec::new(), false));
             }
             let found = brainy.search(&words, None, 50).await?;
-            Ok(found
-                .results
-                .into_iter()
-                .filter(|h| {
-                    h.row_of
-                        .as_ref()
-                        .is_some_and(|r| collections.iter().any(|c| c.id == r.collection_id))
-                })
-                .collect())
+            let transcript = brainy::transcript_title("");
+            Ok((
+                found
+                    .results
+                    .into_iter()
+                    .filter(|h| match &h.row_of {
+                        Some(r) => collections.iter().any(|c| c.id == r.collection_id),
+                        None => h.title.starts_with(&transcript),
+                    })
+                    .collect(),
+                false,
+            ))
         }
         Err(e) => Err(e),
     }
+}
+
+/// The meeting's page whose transcript `page` (as `fetch_page` gives it,
+/// with its header) is: its parent, when its first line after its title
+/// is `TRANSCRIPT_OF` and a link to that parent (meeting.rs,
+/// `transcript_markdown`).
+fn transcript_of(page: &str) -> Option<String> {
+    let (header, _) = page.strip_prefix("---\n")?.split_once("\n---\n")?;
+    let parent = header
+        .lines()
+        .find_map(|l| l.strip_prefix("parent: block "))?
+        .trim();
+    let first = without_header(page)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("# "))?;
+    (first.starts_with(brainy::TRANSCRIPT_OF) && first.contains(&format!("]({parent})")))
+        .then(|| parent.to_string())
+}
+
+/// A value of `fetch_page`'s header (`url`).
+fn header_value<'a>(page: &'a str, key: &str) -> Option<&'a str> {
+    let (header, _) = page.strip_prefix("---\n")?.split_once("\n---\n")?;
+    header
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+        .map(str::trim)
+}
+
+/// The words of `text` a passage is matched by: lowercase, of three
+/// letters or more.
+fn words_of(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// A turn's heading line, "**Luca** · 12:04".
+fn is_turn(paragraph: &str) -> bool {
+    paragraph.starts_with("**") && paragraph.contains("** · ")
+}
+
+/// The passage of `transcript` (a transcript page's text) around the
+/// phrase sharing most words with `snippet`, the search's best match in
+/// it: phrases taken on both sides up to `EXCERPT_CHARS`, with the
+/// heading of the turn it starts in. The transcript's beginning when no
+/// phrase shares a word.
+fn excerpt(transcript: &str, snippet: &str) -> String {
+    // The turns, after the header's rule.
+    let body = transcript
+        .split_once("\n---\n")
+        .map_or(transcript, |(_, b)| b);
+    let paragraphs: Vec<&str> = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if paragraphs.is_empty() {
+        return String::new();
+    }
+    let wanted = words_of(snippet);
+    let best = paragraphs
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !is_turn(p))
+        .map(|(i, p)| (i, words_of(p).intersection(&wanted).count()))
+        .fold(
+            (0, 0),
+            |best, (i, n)| if n > best.1 { (i, n) } else { best },
+        );
+    let (mut lo, mut hi) = (best.0, best.0 + 1);
+    let mut size = paragraphs[best.0].len();
+    loop {
+        // Each with the blank line that parts it from the next.
+        let before = lo.checked_sub(1).map(|i| paragraphs[i].len() + 2);
+        let after = paragraphs.get(hi).map(|p| p.len() + 2);
+        let grew = match (before, after) {
+            (Some(b), Some(a)) if a <= b && size + a <= EXCERPT_CHARS => {
+                hi += 1;
+                size += a;
+                true
+            }
+            (Some(b), _) if size + b <= EXCERPT_CHARS => {
+                lo -= 1;
+                size += b;
+                true
+            }
+            (_, Some(a)) if size + a <= EXCERPT_CHARS => {
+                hi += 1;
+                size += a;
+                true
+            }
+            _ => false,
+        };
+        if !grew {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    if lo > 0 {
+        out.push("…".to_string());
+        if !is_turn(paragraphs[lo])
+            && let Some(turn) = paragraphs[..lo].iter().rev().find(|p| is_turn(p))
+        {
+            out.push(turn.to_string());
+        }
+    }
+    out.extend(paragraphs[lo..hi].iter().map(|p| p.to_string()));
+    if hi < paragraphs.len() {
+        out.push("…".to_string());
+    }
+    // One phrase longer than the room: its beginning.
+    out.join("\n\n").chars().take(EXCERPT_CHARS * 2).collect()
 }
 
 /// Two values of a row's property in the query's order: numbers as
@@ -323,6 +451,9 @@ pub async fn ask(
     let mut found = String::new();
     let mut looked = Vec::new();
     let mut used = None;
+    // Whether the search kept to the meetings' page: a transcript found
+    // there brings its meeting along.
+    let mut scoped = false;
     let words = match collections.first() {
         Some(newest) => {
             let fields = fields_of(newest);
@@ -389,6 +520,7 @@ pub async fn ask(
                         .map(String::from),
                     page_id: row.page_id,
                     url: row.url,
+                    snippet: String::new(),
                 });
             }
             let Plan { search, .. } = plan;
@@ -405,7 +537,8 @@ pub async fn ask(
         }
     };
     if let Some(words) = words {
-        let hits = search(brainy, parent, &collections, &words).await?;
+        let (hits, within) = search(brainy, parent, &collections, &words).await?;
+        scoped = within;
         let room = if collections.is_empty() {
             FOUND as usize
         } else {
@@ -427,6 +560,7 @@ pub async fn ask(
                 title: hit.title,
                 url: hit.url,
                 date: None,
+                snippet: hit.snippet,
             });
             added += 1;
         }
@@ -452,6 +586,8 @@ pub async fn ask(
     )
     .buffered(READ_AT_ONCE);
     let mut pages = Vec::new();
+    // A transcript's passage, by its meeting's page.
+    let mut excerpts: Vec<(String, String)> = Vec::new();
     let mut done = 0;
     let mut candidates = candidates.into_iter();
     while let Some(page) = read.next().await {
@@ -459,21 +595,61 @@ pub async fn ask(
         done += 1;
         progress(Progress::Reading { done, total });
         match page {
-            Ok(text) => pages.push((candidate, without_header(&text).to_string())),
+            Ok(text) => match transcript_of(&text) {
+                Some(meeting) => {
+                    excerpts.push((meeting, excerpt(without_header(&text), &candidate.snippet)))
+                }
+                None => pages.push((candidate, without_header(&text).to_string())),
+            },
             Err(e) => warn!("brainy page {} not read: {e:#}", candidate.page_id),
         }
     }
     drop(read);
+    // A transcript whose meeting was not read: its meeting is, when the
+    // search kept to the meetings' page; else it may be anyone's.
+    for (meeting, _) in &excerpts {
+        if !scoped || pages.iter().any(|(c, _)| c.page_id == *meeting) {
+            continue;
+        }
+        match brainy.fetch_page(meeting).await {
+            Ok(text) => {
+                let body = without_header(&text).to_string();
+                pages.push((
+                    Candidate {
+                        page_id: meeting.clone(),
+                        title: body
+                            .lines()
+                            .find_map(|l| l.strip_prefix("# "))
+                            .unwrap_or("Meeting")
+                            .to_string(),
+                        url: header_value(&text, "url").unwrap_or_default().to_string(),
+                        date: None,
+                        snippet: String::new(),
+                    },
+                    body,
+                ));
+            }
+            Err(e) => warn!("brainy page {meeting} not read: {e:#}"),
+        }
+    }
     let mut passages = Vec::new();
     let mut sources = Vec::new();
+    let mut excerpted = 0;
     for (candidate, text) in pages {
         let n = sources.len() + 1;
         let cut = text.chars().count() > PAGE_CHARS;
+        let transcript = excerpts
+            .iter()
+            .find(|(meeting, _)| *meeting == candidate.page_id)
+            .map(|(_, e)| e.clone())
+            .filter(|e| !e.is_empty());
+        excerpted += usize::from(transcript.is_some());
         passages.push(Passage {
             n,
             title: candidate.title.clone(),
             text: text.chars().take(PAGE_CHARS).collect(),
             cut,
+            transcript,
         });
         sources.push(Source {
             n,
@@ -483,9 +659,18 @@ pub async fn ask(
             date: candidate.date,
         });
     }
+    if excerpted > 0 {
+        looked.push(format!("{excerpted} with a passage of their transcript"));
+        found.push_str(&format!(
+            "; {excerpted} of the pages come with a passage of their meeting's transcript, \
+             where the search found its words"
+        ));
+    }
     let lengths: Vec<usize> = passages
         .iter()
-        .map(|p| p.text.chars().count() + 80)
+        .map(|p| {
+            p.text.chars().count() + p.transcript.as_ref().map_or(0, |t| t.chars().count()) + 80
+        })
         .collect();
     let options = Arc::new(options);
     let today = Arc::new(today);
@@ -619,6 +804,43 @@ async fn take_notes<P: Part>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transcript_is_known_by_its_link_to_its_parent() {
+        let page = "---\npage_id: t\nurl: https://b/t\nparent: block m1\n---\n\n\
+                    # Transcript: Weekly\n\nTranscript of [Weekly](m1)\n\nRecorded …";
+        assert_eq!(transcript_of(page).as_deref(), Some("m1"));
+        assert_eq!(header_value(page, "url"), Some("https://b/t"));
+        // A link to another page than its parent, or a row: not one.
+        let other = page.replace("(m1)", "(m2)");
+        assert_eq!(transcript_of(&other), None);
+        let row = page.replace("parent: block m1", "parent: collection c");
+        assert_eq!(transcript_of(&row), None);
+    }
+
+    #[test]
+    fn a_transcript_s_passage_is_around_the_words_found() {
+        let mut transcript = String::from("Transcript of [W](m)\n\nRecorded …\n\n---\n\n");
+        for turn in 0..400 {
+            transcript.push_str(&format!("**Speaker {}** · 00:{turn:02}\n\n", turn % 2 + 1));
+            transcript.push_str(&format!("phrase number {turn} of the meeting\n\n"));
+            if turn == 200 {
+                transcript.push_str("the budget is forty thousand euros\n\n");
+            }
+        }
+        let passage = excerpt(&transcript, "budget is forty thousand");
+        assert!(
+            passage.contains("the budget is forty thousand euros"),
+            "{passage}"
+        );
+        assert!(passage.starts_with("…\n\n**Speaker"), "{passage}");
+        assert!(passage.ends_with('…'), "{passage}");
+        assert!(passage.len() <= EXCERPT_CHARS + 100, "{}", passage.len());
+        assert!(!passage.contains("Recorded"));
+        // No word in common: its beginning.
+        let start = excerpt(&transcript, "zzz");
+        assert!(start.starts_with("**Speaker 1** · 00:00"), "{start}");
+    }
 
     fn rows(dates: &[&str]) -> Rows {
         Rows {

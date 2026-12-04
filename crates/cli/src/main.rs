@@ -5,7 +5,7 @@
 //! files at once to find how many meetings a machine keeps up with.
 //! With `--final` the meeting is read again as it goes and once it ends;
 //! with `--report` a language model writes its report, with `--brainy`
-//! the report becomes a page in brainy (never the transcript). A meeting with a final pass is
+//! the report becomes a page in brainy, the transcript a sub-page of it. A meeting with a final pass is
 //! also kept here until it is published (client pending.rs), and
 //! `finish` publishes the ones a lost server left behind. A recording is
 //! cut into meetings at a long pause or a meeting's length (client
@@ -81,8 +81,8 @@ struct Publish {
     #[arg(long)]
     report: bool,
     /// Write the meeting as a page in brainy once it ends: its report
-    /// (--report), or the notes without one; never the transcript, which
-    /// is printed (implies --final).
+    /// (--report), or the notes without one, and the transcript on a
+    /// sub-page of it; the transcript is printed too (implies --final).
     #[arg(long)]
     brainy: bool,
     /// brainy's address, e.g. https://brainy.example.com (not its MCP

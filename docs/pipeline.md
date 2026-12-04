@@ -223,10 +223,10 @@ under each of their points, in their order), the decisions, the action
 items with their owners, and the details: what else was said, by
 subject, with its facts (names, numbers, dates, technical details, doubts
 left open), at most about 1000 words. The details are there because the
-page holds the report and never the transcript: a report of decisions
-and actions alone left a 96-minute call's facts (the system being
-ported, the dates of the contract, the doubts of the customer) only in
-the transcript on the client. With notes, the details hold only the
+page holds the report, the transcript only a sub-page under it: a report
+of decisions and actions alone left a 96-minute call's facts (the system
+being ported, the dates of the contract, the doubts of the customer)
+only in the transcript. With notes, the details hold only the
 subjects the notes do not cover. One request to the
 model (`crates/engine/src/llm.rs`: an OpenAI-compatible API, or the
 `claude` or `codex` CLI run as a subprocess, `llm_cli.rs`), with the whole transcript, up to
@@ -342,8 +342,10 @@ German text.
 The page is made once the meeting is finished, after the report
 (`meeting.rs`, `new_page`): its header line, and the report right under
 it (`insert_under_header`); asked again, it replaces the blocks of the
-last one (`history::Kept::report_blocks`). The transcript never goes on
-the page (`docs/decisions/2026-11-02-the-page-holds-the-report.md`). A
+last one (`history::Kept::report_blocks`). The transcript goes on a
+sub-page of it, made before the report goes on the page
+(`meeting.rs`, `put_transcript`;
+`docs/decisions/2026-12-04-the-transcript-on-a-sub-page.md`). A
 report that fails leaves the meeting published without it. A report
 written is kept in the pending folder (`report.md`) until it is on the
 page: a meeting finished again does not ask the model again.

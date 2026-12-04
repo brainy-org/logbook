@@ -42,8 +42,8 @@ crates/client/   the client, a library the CLI and the app share: the audio (aud
                  (local.rs), the meeting from its first sample to its page (meeting.rs):
                  kept until published (pending.rs) and finished later, waiting for
                  the server if need be (finishing.rs), the final transcript as Markdown
-                 (transcript.rs), the report as a page in brainy (brainy.rs: never
-                 the transcript; as the person: a token, or a grant signed in to in
+                 (transcript.rs), the report as a page in brainy and the transcript as
+                 a sub-page of it (brainy.rs; as the person: a token, or a grant signed in to in
                  the browser and renewed as it goes: signin.rs), questions about past meetings answered from the
                  pages brainy finds by the person's own model (ask.rs), speakers
                  named from voices known on this computer (voices.rs), and for the app the meetings kept (history.rs: listed by their summaries, transcripts expired after the settings' months), their audio for a few days, to hear a phrase again (clips.rs), and the
@@ -138,10 +138,12 @@ scripts/app.sh dev                    # the app; `build` signs it (`cert` once p
   appends them to `segments.jsonl`; a segment sent again, or one that
   starts before `until`, is in the transcript twice or out of order
   (`docs/pipeline.md`, "Final pass").
-- **The brainy page holds the report, never the transcript**: made once
-  the meeting is finished, its header and the report (or the notes)
-  under it (`meeting.rs`, `new_page`); the transcript stays on the
-  client (`docs/decisions/2026-11-02-the-page-holds-the-report.md`).
+- **The brainy page holds the report; the transcript is on its sub-page**,
+  whose first line links back to it (`brainy::TRANSCRIPT_OF`, the sub-page's id kept
+  at once in `Page::transcript`). Ask knows a transcript by that line and reads only
+  a passage of it; a transcript on the meeting's page buries the report and makes Ask
+  read hours of text, a second sub-page doubles every hit
+  (`docs/decisions/2026-12-04-the-transcript-on-a-sub-page.md`).
 - **A meeting under a parent page is a row of its year's collection
   ("Logbook 2026"), with its date and fields** (`new_page`,
   `fill_fields`): Ask finds meetings by one query run on every year's

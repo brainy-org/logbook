@@ -1,5 +1,9 @@
 # The brainy page holds the report, never the transcript
 
+> Replaced on 2026-12-04: the transcript goes to brainy on a sub-page of
+> the meeting's page (`2026-12-04-the-transcript-on-a-sub-page.md`). The
+> meeting's page itself still holds only the header and the report.
+
 The meeting's brainy page is made once the meeting is finished, after
 the report: its header line ("Recorded … · duration · speakers") and,
 under it, the report, or the notes as written when there is no report

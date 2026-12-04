@@ -740,13 +740,20 @@ async fn rename_speaker(
 /// Gives phrases `phrases` of kept meeting `id`, which no speaker covers,
 /// the speaker `to` (`meeting::assign_phrases`).
 #[tauri::command]
-fn assign_phrases(
-    app: State<App>,
+async fn assign_phrases(
+    app: State<'_, App>,
     id: String,
     phrases: Vec<usize>,
     to: String,
 ) -> Answer<MeetingView> {
-    meeting::assign_phrases(&app.data, &id, &phrases, &to)
+    let settings = app.settings();
+    let kept = history::load(&app.data, &id).map_err(text)?;
+    let brainy = match &kept.page {
+        Some(_) => Some(settings.credentials().any(None).map_err(text)?),
+        None => None,
+    };
+    meeting::assign_phrases(&app.data, &id, &phrases, &to, brainy.as_ref())
+        .await
         .map(|kept| view_in(&app.data, kept))
         .map_err(text)
 }

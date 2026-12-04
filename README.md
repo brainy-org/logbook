@@ -72,10 +72,11 @@ taken up again after the restart.
    follow. The meeting stays in the list on the left; one ended with
    brainy off can be sent later. Its title can still be changed, on its
    page or with Rename on a right click in the list, and the brainy page
-   takes it. The transcript stays only on this computer, for a year
-   by default (Settings → Meetings on this computer); after that a
-   meeting on a brainy page keeps its report and link here, and its page
-   in brainy is where its report and screenshots are.
+   takes it. The transcript goes to brainy too, on a page of its own
+   under the meeting's page, and stays there; on this computer it is kept
+   for a year by default (Settings → Meetings on this computer), after
+   which a meeting on a brainy page keeps its report and link here, and
+   brainy is where its report, screenshots and transcript are.
 4. **Name the speakers**: on the meeting's page, click "Speaker 2" to give
    them a name, or pick one of the names their voice is close to. The
    transcript changes, the report is written again with the new names,
@@ -131,8 +132,11 @@ shown again.
   to a month, or not at all), so that you can listen to a phrase of the
   transcript before naming its speaker; the CLI keeps none. A server
   keeps it only until its final pass has read it.
-- **The transcript** stays on your computer: the brainy page holds the
-  report (or your notes), never the transcript.
+- **The transcript** goes to brainy with the meeting, on a page under
+  the meeting's page ("Transcript: …"), readable by whoever can read the
+  meeting's page, and is never removed from there: every word said in the
+  call, by people who may not use logbook, is in your workspace. On your
+  computer it is kept for the settings' months.
 - **The voices** known by name are kept only on your computer (a
   voiceprint is personal data: ask before you name someone). The server
   sends a meeting's voices back and keeps none.
@@ -204,7 +208,11 @@ Without `--report` the meeting's text never reaches a model.
 
 With `--brainy` the page is created once the meeting is over: its first
 line "Recorded … · duration · speakers" and under it the report, or
-without one the notes. A meeting in which nothing was said makes no page.
+without one the notes; the transcript goes on a page under it,
+"Transcript: <title>", linked at its end, and is written again when a
+speaker is renamed. Ask reads the passage of a transcript its search
+finds, for what the report left out. A meeting in which nothing was said
+makes no page.
 `--parent` (or `LOGBOOK_PARENT`) takes the page's address as the browser
 shows it, its id, or its path of titles from the top of your default
 workspace (`"Engineering/Meetings"`, in any case); without it the page
