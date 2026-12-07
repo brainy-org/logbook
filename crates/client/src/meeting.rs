@@ -486,7 +486,8 @@ impl Pages for Brainy {
 /// without one, go under it (`put_report`). Under `parent` (an id) it is
 /// a row of its year's collection of meetings there (`Pages::meetings`:
 /// "Logbook 2026", by the meeting's start), its date
-/// set at once and its other fields once the report is written
+/// set at once (its start, a time with the meeting's zone: brainy keeps
+/// the instant and shows it on each reader's clock) and its other fields once the report is written
 /// (`fill_fields`): what Ask queries. Without a parent, at the top. The
 /// transcript goes on a sub-page of it (`put_transcript`). A parent
 /// brainy no longer has does not hold the meeting: the page goes among
@@ -517,7 +518,7 @@ async fn new_page(b: &impl Pages, kept: &history::Kept, parent: Option<&str>) ->
         let mut properties = serde_json::Map::new();
         properties.insert(
             d.name.clone(),
-            json!(started.format("%Y-%m-%d").to_string()),
+            json!(started.format("%Y-%m-%dT%H:%M:%S%:z").to_string()),
         );
         serde_json::Value::Object(properties)
     });
@@ -1896,7 +1897,10 @@ mod tests {
         // A row of the parent's collection of its year, dated at once.
         assert_eq!(parent.as_deref(), Some("rows-parent-2026"));
         assert_eq!(page.collection.as_deref(), Some("rows-parent-2026"));
-        assert_eq!(properties, Some(json!({ "Data": "2026-10-29" })));
+        assert_eq!(
+            properties,
+            Some(json!({ "Data": "2026-10-29T09:07:12+01:00" }))
+        );
         assert_eq!(
             markdown,
             "Recorded 2026-10-29 09:07 · 1 h 1 min · Speaker 1, Me, Speaker 2 · \

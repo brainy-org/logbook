@@ -122,9 +122,9 @@ impl Row {
 
 /// The collection logbook makes for a year's meetings when the parent page
 /// shows none to copy: what Ask filters and sorts by (client ask.rs).
+/// "Date" holds the start with its time and zone: no field for the time.
 pub const MEETINGS: &[(&str, &str)] = &[
     ("Date", "date"),
-    ("Time", "text"),
     ("Duration (min)", "number"),
     ("Project", "select"),
     ("Topics", "multi_select"),

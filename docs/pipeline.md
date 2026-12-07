@@ -281,12 +281,14 @@ linked where it was (the page shows this year's meetings, the years before
 are a click away), made like the newest collection there
 (brainy's `create_collection` with `like`: its properties, options and
 views, no rows; a two-way relation becomes one-way), or with logbook's
-own fields ("Date, Time, Duration (min), Project, Topics, People,
+own fields ("Date, Duration (min), Project, Topics, People,
 Summary") when there is none (client brainy.rs, `Shape`). A parent that is a collection itself holds
 every year. A collection made before the years (any other title) keeps
 its meetings and is still read by Ask; renamed "Logbook <year>" it is
 that year's. Its date is
-set when the row is made; once the report is written, the report's
+set when the row is made: the meeting's start, with its time and its
+zone's offset (`2026-12-04T09:34:00+01:00`; brainy keeps the instant and
+shows it on each reader's clock); once the report is written, the report's
 model fills the collection's other fields from it
 (`crates/engine/src/fields.rs`, `fill_fields`, `POST /fields` on a
 server): text, numbers, selects, multi-selects and checkboxes, by the
