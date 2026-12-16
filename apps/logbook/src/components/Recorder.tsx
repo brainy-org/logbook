@@ -58,7 +58,7 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
   // Notes typed and not sent yet: sent with this meeting's number, so that
   // a cut between typing and sending leaves them with this meeting.
   const unsent = useRef<string | undefined>(undefined);
-  const part = state.part;
+  const { id, part } = state;
   // The title as typed: sent as the notes are, with this meeting's number.
   const [title, setTitle] = useState(state.title);
   // Until the person types, an empty title shows the call's name, as text
@@ -74,7 +74,7 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
   const [notes, setNotes] = useState<string | null>(null);
   useEffect(() => {
     api.meetingState().then(
-      (s) => setNotes(s?.part === part ? s.notes : ''),
+      (s) => setNotes(s?.id === id && s.part === part ? s.notes : ''),
       () => setNotes(''),
     );
   }, []);
@@ -87,15 +87,15 @@ export function Recorder({ state, utterances, levels, logs, models }: Props) {
     window.clearTimeout(timer.current);
     const text = unsent.current;
     unsent.current = undefined;
-    return text === undefined ? Promise.resolve() : api.setNotes(part, text);
+    return text === undefined ? Promise.resolve() : api.setNotes(id, part, text);
   };
   const sendTitle = () => {
     window.clearTimeout(titleTimer.current);
     const text = unsentTitle.current;
     unsentTitle.current = undefined;
-    return text === undefined ? Promise.resolve() : api.setTitle(part, text);
+    return text === undefined ? Promise.resolve() : api.setTitle(id, part, text);
   };
-  // A new meeting of the recording draws this again with empty notes (its
+  // A new meeting, of this recording or of the next, draws this again with empty notes (its
   // `key`): what this one had not sent yet goes to its own meeting now.
   useEffect(
     () => () => {

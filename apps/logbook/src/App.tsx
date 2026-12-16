@@ -79,6 +79,9 @@ export function App() {
     setDrawer(false);
   };
 
+  // The recording the live transcript is of.
+  const shownRecording = useRef<number | undefined>(undefined);
+
   const refresh = useCallback(() => {
     api.listMeetings().then(setMeetings, () => setMeetings([]));
     api.listPending().then(setPending, () => setPending([]));
@@ -86,7 +89,10 @@ export function App() {
 
   useEffect(() => {
     refresh();
-    api.meetingState().then(setRecorder);
+    api.meetingState().then((s) => {
+      shownRecording.current ??= s?.id;
+      setRecorder(s);
+    });
     api.getLogs().then(setLogs);
     api.modelsState().then(setModels);
     api.callState().then(setCall);
@@ -103,9 +109,12 @@ export function App() {
       events.models(setModels),
       events.state((s) => {
         setRecorder(s);
-        if (s?.phase === 'preparing') {
+        if (s?.phase === 'preparing') setFailure(null);
+        // Another recording: a new one, or an earlier one still finishing,
+        // shown again as the later one ends.
+        if (s && s.id !== shownRecording.current) {
+          shownRecording.current = s.id;
           setUtterances([]);
-          setFailure(null);
         }
       }),
       events.utterance((u) => setUtterances((all) => [...all.slice(-(LIVE_PHRASES - 1)), u])),
@@ -201,6 +210,12 @@ export function App() {
   };
 
   const recording = recorder !== null;
+  // One finishing does not keep a call from being recorded.
+  const callOffered =
+    call !== null &&
+    !call.recording &&
+    !callClosed &&
+    (recorder === null || recorder.phase === 'finishing');
   let main;
   if (view.kind === 'settings') {
     main = (
@@ -235,7 +250,7 @@ export function App() {
   } else if (recorder) {
     main = (
       <Recorder
-        key={recorder.part}
+        key={`${recorder.id}-${recorder.part}`}
         state={recorder}
         utterances={utterances}
         levels={levels}
@@ -316,7 +331,7 @@ export function App() {
           </button>
         </div>
       )}
-      {call && !call.recording && !recording && !callClosed && (
+      {callOffered && (
         <div
           role="status"
           className="fixed right-3 bottom-3 z-50 flex w-72 items-start gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg max-sm:inset-x-3 max-sm:w-auto dark:border-neutral-700 dark:bg-neutral-900"
@@ -361,7 +376,7 @@ export function App() {
           </button>
         </div>
       )}
-      {update && !updateClosed && !(call && !call.recording && !recording && !callClosed) && (
+      {update && !updateClosed && !callOffered && (
         <UpdateNotice update={update} recording={recording} onClose={() => setUpdateClosed(true)} />
       )}
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden">{main}</main>

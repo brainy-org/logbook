@@ -98,6 +98,8 @@ export interface Call {
 export type Phase = 'preparing' | 'recording' | 'finishing';
 
 export interface RecorderState {
+  /** Which recording since the app started: one may start while the last is finishing. */
+  id: number;
   phase: Phase;
   /** The models are loaded: until then the audio is kept and waits. */
   ready: boolean;
@@ -298,10 +300,12 @@ export const api = {
   openNotificationSettings: () => invoke<void>('open_notification_settings'),
   /** Records the call going on; it stops when the call ends. */
   startCallMeeting: () => invoke<RecorderState>('start_call_meeting'),
-  /** The notes of meeting `part` of the recording (`RecorderState.part`). */
-  setNotes: (part: number, notes: string) => invoke<void>('set_notes', { part, notes }),
-  /** The recording's title from meeting `part` on; empty, the default one. */
-  setTitle: (part: number, title: string) => invoke<void>('set_title', { part, title }),
+  /** The notes of meeting `part` of a recording (`RecorderState.id`, `.part`). */
+  setNotes: (recording: number, part: number, notes: string) =>
+    invoke<void>('set_notes', { recording, part, notes }),
+  /** A recording's title from meeting `part` on; empty, the default one. */
+  setTitle: (recording: number, part: number, title: string) =>
+    invoke<void>('set_title', { recording, part, title }),
   /** The screen under the pointer, or an area (macOS), for the notes; null if given up. */
   takeScreenshot: (kind: 'screen' | 'area') => invoke<Shot | null>('take_screenshot', { kind }),
   meetingState: () => invoke<RecorderState | null>('meeting_state'),

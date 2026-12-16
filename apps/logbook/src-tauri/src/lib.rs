@@ -499,13 +499,13 @@ fn stop_meeting(app: State<App>, handle: AppHandle) {
 }
 
 #[tauri::command]
-fn set_notes(app: State<App>, part: usize, notes: String) {
-    app.recorder.set_notes(part, notes);
+fn set_notes(app: State<App>, recording: u64, part: usize, notes: String) {
+    app.recorder.set_notes(recording, part, notes);
 }
 
 #[tauri::command]
-fn set_title(app: State<App>, handle: AppHandle, part: usize, title: String) {
-    app.recorder.set_title(&handle, part, title);
+fn set_title(app: State<App>, handle: AppHandle, recording: u64, part: usize, title: String) {
+    app.recorder.set_title(&handle, recording, part, title);
 }
 
 /// A screenshot for the notes of the meeting being recorded.

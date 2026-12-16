@@ -1,4 +1,5 @@
-//! The meeting being recorded: one at a time, run by crates/client
+//! The meeting being recorded: one at a time (those stopped before it may
+//! still be finishing: `Recordings`), run by crates/client
 //! (`series::meetings`) as the CLI's `live` is, and told to the pages as
 //! events: `meeting-state` (its phase), `utterance` (the live
 //! transcript), `levels` (how loud each channel is, for the meter) and,
@@ -41,6 +42,9 @@ pub enum Phase {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
+    /// Which recording since the app started: what the pages send for a
+    /// meeting (its notes, its title) names it, with `part`.
+    pub id: u64,
     pub phase: Phase,
     /// The models are loaded (or a server is used): the live transcript
     /// follows. Before, the audio is recorded and waits for them.
@@ -72,42 +76,113 @@ struct Running {
     stop: Option<Stop>,
 }
 
+/// The recordings not over yet, the latest last: at most that one takes
+/// audio, the others are finishing (the final pass, the report, the page:
+/// minutes). The next call often starts in those minutes, and a recording
+/// that waited for them would miss its start. The pages are shown the
+/// latest only.
+#[derive(Default)]
+struct Recordings {
+    all: Vec<Running>,
+    /// How many have started: the next one's id.
+    started: u64,
+}
+
+impl Recordings {
+    /// The one the pages are shown.
+    fn shown(&self) -> Option<&Running> {
+        self.all.last()
+    }
+
+    fn shown_mut(&mut self) -> Option<&mut Running> {
+        self.all.last_mut()
+    }
+
+    fn get_mut(&mut self, id: u64) -> Option<&mut Running> {
+        self.all.iter_mut().find(|r| r.state.id == id)
+    }
+
+    fn is_shown(&self, id: u64) -> bool {
+        self.shown().is_some_and(|r| r.state.id == id)
+    }
+
+    /// Whether another may start. On Android never beside one finishing:
+    /// the service that keeps the process alive is one, and ends with it.
+    fn free(&self) -> bool {
+        if cfg!(target_os = "android") {
+            self.all.is_empty()
+        } else {
+            self.all.iter().all(|r| r.state.phase == Phase::Finishing)
+        }
+    }
+
+    /// Recording `id` is over: whether it was the one shown.
+    fn remove(&mut self, id: u64) -> bool {
+        let shown = self.is_shown(id);
+        self.all.retain(|r| r.state.id != id);
+        shown
+    }
+
+    /// Recording `id` changes, and the pages are told if it is the one
+    /// they show. False if it is over.
+    fn update(&mut self, app: &AppHandle, id: u64, change: impl FnOnce(&mut Running)) -> bool {
+        let shown = self.is_shown(id);
+        let Some(r) = self.get_mut(id) else {
+            return false;
+        };
+        change(r);
+        if shown {
+            let _ = app.emit("meeting-state", Some(&r.state));
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Recorder {
-    running: Arc<Mutex<Option<Running>>>,
+    running: Arc<Mutex<Recordings>>,
 }
 
 impl Recorder {
     pub fn state(&self) -> Option<State> {
-        self.running.lock().unwrap().as_ref().map(|r| {
+        self.running.lock().unwrap().shown().map(|r| {
             let mut state = r.state.clone();
             state.notes = r.notes.get(state.part);
             state
         })
     }
 
-    /// The notes typed in meeting `part` of the recording: an earlier
+    /// Audio is being recorded, or about to be: not a meeting finishing.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    pub fn recording(&self) -> bool {
+        self.running
+            .lock()
+            .unwrap()
+            .shown()
+            .is_some_and(|r| r.state.phase != Phase::Finishing)
+    }
+
+    /// The notes typed in meeting `part` of recording `id`: an earlier
     /// one's, sent just after it closed, still go to it.
-    pub fn set_notes(&self, part: usize, text: String) {
-        if let Some(r) = self.running.lock().unwrap().as_ref() {
+    pub fn set_notes(&self, id: u64, part: usize, text: String) {
+        if let Some(r) = self.running.lock().unwrap().get_mut(id) {
             r.notes.set(part, text);
         }
     }
 
-    /// The recording's title from meeting `part` on (series.rs): the
+    /// Recording `id`'s title from meeting `part` on (series.rs): the
     /// pages are told.
-    pub fn set_title(&self, app: &AppHandle, part: usize, title: String) {
-        if let Some(r) = self.running.lock().unwrap().as_mut() {
+    pub fn set_title(&self, app: &AppHandle, id: u64, part: usize, title: String) {
+        self.running.lock().unwrap().update(app, id, |r| {
             r.notes.set_title(part, &title);
             r.state.title = title.trim().to_string();
-            let _ = app.emit("meeting-state", Some(&r.state));
-        }
+        });
     }
 
     /// The name of the call recorded, from meeting `part` on: the pages
     /// are told.
     pub fn set_call(&self, app: &AppHandle, part: usize, name: String) {
-        if let Some(r) = self.running.lock().unwrap().as_mut() {
+        if let Some(r) = self.running.lock().unwrap().shown_mut() {
             if r.state.call.as_deref() == Some(name.as_str()) {
                 return;
             }
@@ -122,7 +197,8 @@ impl Recorder {
         stop(&self.running, app);
     }
 
-    /// Starts a meeting; an error if one is running.
+    /// Starts a meeting; an error if one is being recorded. One finishing
+    /// goes on to its end behind it.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
@@ -135,12 +211,15 @@ impl Recorder {
         gain: logbook_client::aec::Gain,
     ) -> Result<State> {
         let notes = Notebook::default();
-        let state = {
+        let (state, alone) = {
             let mut running = self.running.lock().unwrap();
-            if running.is_some() {
+            if !running.free() {
                 bail!("a meeting is already being recorded");
             }
+            let alone = running.all.is_empty();
+            running.started += 1;
             let state = State {
+                id: running.started,
                 phase: Phase::Preparing,
                 ready: false,
                 title: publish.title.clone().unwrap_or_default(),
@@ -152,34 +231,70 @@ impl Recorder {
                 part: 0,
                 step: None,
             };
-            *running = Some(Running {
+            running.all.push(Running {
                 state: state.clone(),
                 notes: notes.clone(),
                 stop: None,
             });
-            state
+            (state, alone)
         };
-        // The screenshots of the last recording no meeting took.
-        logbook_client::shots::clear(&data);
-        #[cfg(not(target_os = "android"))]
-        crate::screenshot::listen(&app);
-        let running = self.running.clone();
+        // Beside a meeting finishing, its screenshots are still to be
+        // copied, and the shortcuts are taken already.
+        if alone {
+            // The screenshots of the last recording no meeting took.
+            logbook_client::shots::clear(&data);
+            #[cfg(not(target_os = "android"))]
+            crate::screenshot::listen(&app);
+        }
+        let recordings = self.running.clone();
+        let id = state.id;
         tauri::async_runtime::spawn(async move {
             let result = run(
-                &app, &running, backend, &data, publish, sources, echo, gain, notes,
+                &app,
+                &recordings,
+                id,
+                backend,
+                &data,
+                publish,
+                sources,
+                echo,
+                gain,
+                notes,
             )
             .await;
             // The service kept the recording and its meetings' ends going.
             #[cfg(target_os = "android")]
             crate::android::end(&app);
-            // A meeting it left pending is tried again (finisher.rs).
+            let shown = {
+                let mut running = recordings.lock().unwrap();
+                let shown = running.remove(id);
+                if shown {
+                    // None, or an earlier one still finishing.
+                    let _ = app.emit("meeting-state", running.shown().map(|r| &r.state));
+                }
+                shown
+            };
+            // Out of the lock: the shortcuts are let go on the main thread,
+            // which may be waiting for it in a command.
             #[cfg(not(target_os = "android"))]
-            app.state::<crate::App>().finisher.start(&app);
-            running.lock().unwrap().take();
-            #[cfg(not(target_os = "android"))]
-            crate::screenshot::unlisten(&app);
-            let _ = app.emit("meeting-state", None::<State>);
+            {
+                let idle = || recordings.lock().unwrap().all.is_empty();
+                if idle() {
+                    crate::screenshot::unlisten(&app);
+                    // The meetings left pending are tried again
+                    // (finisher.rs), once none is recorded.
+                    app.state::<crate::App>().finisher.start(&app);
+                    // One started meanwhile: it keeps its shortcuts.
+                    if !idle() {
+                        crate::screenshot::listen(&app);
+                    }
+                }
+            }
             match result {
+                // Finished behind a later recording, which stays in view.
+                Ok(_) if !shown => {
+                    let _ = app.emit("meetings-changed", ());
+                }
                 Ok(outcome) => {
                     // Nothing said: nothing kept to show.
                     let outcome = outcome.filter(|o| !o.silent);
@@ -195,10 +310,10 @@ impl Recorder {
     }
 }
 
-/// Ends the recording `running` holds, if any.
-fn stop(running: &Mutex<Option<Running>>, app: &AppHandle) {
+/// Ends the recording going on, if any.
+fn stop(running: &Mutex<Recordings>, app: &AppHandle) {
     let mut running = running.lock().unwrap();
-    if let Some(r) = running.as_mut() {
+    if let Some(r) = running.shown_mut() {
         r.stop.take();
         r.state.phase = Phase::Finishing;
         let _ = app.emit("meeting-state", Some(&r.state));
@@ -210,7 +325,8 @@ fn stop(running: &Mutex<Option<Running>>, app: &AppHandle) {
 #[allow(clippy::too_many_arguments)]
 async fn run(
     app: &AppHandle,
-    running: &Arc<Mutex<Option<Running>>>,
+    running: &Arc<Mutex<Recordings>>,
+    id: u64,
     backend: Backend,
     data: &std::path::Path,
     publish: Publish,
@@ -219,10 +335,7 @@ async fn run(
     gain: logbook_client::aec::Gain,
     notes: Notebook,
 ) -> Result<Option<meeting::Outcome>> {
-    let _ = app.emit(
-        "meeting-state",
-        running.lock().unwrap().as_ref().map(|r| &r.state),
-    );
+    running.lock().unwrap().update(app, id, |_| {});
     backend.check(publish.model())?;
     // Android: the permissions, and the service that keeps the process
     // recording with the screen off, started before the microphone opens.
@@ -240,12 +353,9 @@ async fn run(
         tracing::info!("{channel}: {device}");
     }
     let channels: Vec<ChannelConfig> = recording.channels.clone();
-    {
-        let mut guard = running.lock().unwrap();
-        let Some(r) = guard.as_mut() else {
-            return Ok(None);
-        };
-        r.stop = Some(recording.stop);
+    let stop = recording.stop;
+    let found = running.lock().unwrap().update(app, id, |r| {
+        r.stop = Some(stop);
         // Stopped before the microphone opened: ends as soon as it starts.
         if r.state.phase == Phase::Finishing {
             r.stop.take();
@@ -254,19 +364,19 @@ async fn run(
         }
         r.state.started = Some(now_ms());
         r.state.channels = channels.iter().map(|c| c.name.clone()).collect();
-        let _ = app.emit("meeting-state", Some(&r.state));
+    });
+    if !found {
+        return Ok(None);
     }
     let audio = meter(app.clone(), recording.audio, channels.len());
     // Usually done at the app's start (`lib.rs`, `preload`).
     backend.prepare(publish.model(), 1).await?;
-    {
-        let mut guard = running.lock().unwrap();
-        if let Some(r) = guard.as_mut() {
-            r.state.ready = true;
-            let _ = app.emit("meeting-state", Some(&r.state));
-        }
-    }
+    running
+        .lock()
+        .unwrap()
+        .update(app, id, |r| r.state.ready = true);
     let mut events = Events {
+        id,
         app: app.clone(),
         running: running.clone(),
     };
@@ -292,29 +402,32 @@ fn now_ms() -> u64 {
 
 /// The live session's events, to the pages.
 struct Events {
+    /// The recording they are of.
+    id: u64,
     app: AppHandle,
-    running: Arc<Mutex<Option<Running>>>,
+    running: Arc<Mutex<Recordings>>,
 }
 
 impl series::Series for Events {
     fn meeting_started(&mut self, n: usize, at: f64) {
         tracing::info!("a new meeting starts at {:.0} s of the recording", at);
-        let mut guard = self.running.lock().unwrap();
-        if let Some(r) = guard.as_mut() {
-            // The meeting that closed keeps its notes; this one's start empty.
-            r.state.part = n;
-            r.state.notes = String::new();
-            let _ = self.app.emit("meeting-state", Some(&r.state));
-        }
+        self.running
+            .lock()
+            .unwrap()
+            .update(&self.app, self.id, |r| {
+                // The meeting that closed keeps its notes; this one's start empty.
+                r.state.part = n;
+                r.state.notes = String::new();
+            });
     }
 
     fn meeting_step(&mut self, _n: usize, step: &meeting::Step) {
-        let mut guard = self.running.lock().unwrap();
-        if let Some(r) = guard.as_mut()
-            && r.state.phase == Phase::Finishing
+        let mut running = self.running.lock().unwrap();
+        if running
+            .get_mut(self.id)
+            .is_some_and(|r| r.state.phase == Phase::Finishing)
         {
-            r.state.step = Some(step.clone());
-            let _ = self.app.emit("meeting-state", Some(&r.state));
+            running.update(&self.app, self.id, |r| r.state.step = Some(step.clone()));
         }
     }
 
@@ -333,6 +446,10 @@ impl series::Series for Events {
 
 impl remote::Events for Events {
     fn utterance(&mut self, u: Utterance) {
+        // The last phrases of a meeting finishing are not the next one's.
+        if !self.running.lock().unwrap().is_shown(self.id) {
+            return;
+        }
         #[derive(Clone, Serialize)]
         struct Live<'a> {
             channel: &'a str,
@@ -383,4 +500,64 @@ fn meter(app: AppHandle, mut audio: Audio, channels: usize) -> Audio {
         let _ = app.emit("levels", vec![0.0f32; channels]);
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(recordings: &mut Recordings) -> u64 {
+        recordings.started += 1;
+        let id = recordings.started;
+        recordings.all.push(Running {
+            state: State {
+                id,
+                phase: Phase::Recording,
+                ready: true,
+                title: String::new(),
+                call: None,
+                started: None,
+                channels: Vec::new(),
+                me: String::new(),
+                notes: String::new(),
+                part: 0,
+                step: None,
+            },
+            notes: Notebook::default(),
+            stop: None,
+        });
+        id
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_meeting_finishing_does_not_keep_the_next_from_starting() {
+        let mut recordings = Recordings::default();
+        assert!(recordings.free());
+        let first = start(&mut recordings);
+        assert!(!recordings.free());
+        recordings.get_mut(first).unwrap().state.phase = Phase::Finishing;
+        assert!(recordings.free());
+
+        // The next is the one shown, and one at a time takes audio.
+        let second = start(&mut recordings);
+        assert!(!recordings.free());
+        assert!(recordings.is_shown(second));
+
+        // The first ends behind it: the second goes on, in view.
+        assert!(!recordings.remove(first));
+        assert!(recordings.is_shown(second));
+        assert!(recordings.remove(second));
+        assert!(recordings.shown().is_none());
+    }
+
+    #[test]
+    fn one_still_finishing_is_shown_again_when_the_later_one_ends() {
+        let mut recordings = Recordings::default();
+        let first = start(&mut recordings);
+        recordings.get_mut(first).unwrap().state.phase = Phase::Finishing;
+        let second = start(&mut recordings);
+        assert!(recordings.remove(second));
+        assert!(recordings.is_shown(first));
+    }
 }

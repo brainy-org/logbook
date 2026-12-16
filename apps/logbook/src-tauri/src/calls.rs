@@ -239,7 +239,8 @@ pub fn watch(handle: tauri::AppHandle) {
             std::thread::sleep(EVERY);
             let app = handle.state::<crate::App>();
             // Its recording over (stopped by hand, or ended), the next is not the call's.
-            if app.recorder.state().is_none() {
+            // Nor is it once stopped, its meeting still finishing.
+            if !app.recorder.recording() {
                 app.calls.tied.store(false, Ordering::SeqCst);
             }
             // The windows only for a name the person may see: calls noticed.
@@ -273,8 +274,7 @@ pub fn watch(handle: tauri::AppHandle) {
                         namer.forget();
                         *app.calls.current.lock().unwrap() = None;
                         tracing::info!("the call has ended");
-                        if app.calls.tied.swap(false, Ordering::SeqCst)
-                            && app.recorder.state().is_some()
+                        if app.calls.tied.swap(false, Ordering::SeqCst) && app.recorder.recording()
                         {
                             tracing::info!("the call's recording stops with it");
                             app.recorder.stop(&handle);
@@ -313,7 +313,9 @@ pub fn watch(handle: tauri::AppHandle) {
             notifications_off: false,
         };
         // Noticed even when off: turned on during the call, it is not news.
-        let busy = app.recorder.state().is_some();
+        // A meeting still finishing (minutes, after a call just before this
+        // one) does not count: this one is recorded beside it.
+        let busy = app.recorder.recording();
         if settings.calls.notice && !busy && settings.calls.record {
             match crate::record_call(app, handle.clone()) {
                 Ok(_) => call.recording = true,
